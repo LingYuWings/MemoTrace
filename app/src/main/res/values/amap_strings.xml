@@ -1,0 +1,50 @@
+<resources>
+    <string name="amap_empty_points">带有拍摄地点的照片会显示在地图上。</string>
+    <string name="amap_empty_segments">至少需要两张拍摄时间已知、地点不同的照片才能连线。</string>
+    <string name="amap_open_timeline">返回时间线</string>
+    <string name="amap_offline_map">当前离线，可在清单中检查路段和保存出行方式。</string>
+    <string name="amap_disabled_map">在线地图已关闭。仍可查看路段和保存出行方式。</string>
+    <string name="amap_no_key_map">尚未配置高德地图 Key。仍可查看路段和保存出行方式。</string>
+    <string name="amap_loading_map">正在加载高德地图</string>
+    <string name="amap_failed_map">无法加载高德地图，请检查网络和地图 Key。</string>
+    <string name="amap_retry_map">重新加载</string>
+    <string name="amap_open_settings">在线地图设置</string>
+    <string name="amap_segments">路段清单</string>
+    <string name="amap_segment_number">路段 %1$d</string>
+    <string name="amap_unselected_near">照片点连线</string>
+    <string name="amap_unselected_far">待选出行方式</string>
+    <string name="amap_route_planning">正在规划</string>
+    <string name="amap_route_reference">规划参考</string>
+    <string name="amap_route_saved">已保存方式，可重新规划</string>
+    <string name="amap_route_no_result">没有可绘制的路线</string>
+    <string name="amap_route_failed">路线规划暂时失败</string>
+    <string name="amap_route_offline">离线，可稍后规划</string>
+    <string name="amap_route_disabled">在线地图已关闭</string>
+    <string name="amap_route_no_key">尚未配置高德地图 Key</string>
+    <string name="amap_route_authentication">高德地图 Key 未通过验证</string>
+    <string name="amap_walk">步行</string>
+    <string name="amap_cycle">骑行</string>
+    <string name="amap_drive">驾车</string>
+    <string name="amap_transit">公共交通</string>
+    <string name="amap_choose_mode">选择出行方式</string>
+    <string name="amap_save_mode">保存方式</string>
+    <string name="amap_skip_mode">暂不选择</string>
+    <string name="amap_clear_mode">清除方式</string>
+    <string name="amap_replan">重新规划</string>
+    <string name="amap_meters">%1$.0f 米</string>
+    <string name="amap_kilometers">%1$.1f 千米</string>
+    <string name="amap_endpoints">%1$s → %2$s</string>
+    <string name="amap_photo_number">照片 %1$d</string>
+    <string name="amap_marker_photo_title">地点照片</string>
+    <string name="amap_marker_index">%1$d / %2$d</string>
+    <string name="amap_marker_previous">上一张</string>
+    <string name="amap_marker_next">下一张</string>
+    <string name="amap_marker_edit">查看或编辑照片信息</string>
+    <string name="amap_photo_time_missing">拍摄时间未知</string>
+    <plurals name="amap_marker_photos">
+        <item quantity="other">%d 张照片</item>
+    </plurals>
+    <plurals name="amap_excluded_photos">
+        <item quantity="other">%d 张照片缺少拍摄时间或地点，未参与连线。</item>
+    </plurals>
+</resources>

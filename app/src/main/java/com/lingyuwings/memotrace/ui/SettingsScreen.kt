@@ -1,0 +1,232 @@
+package com.lingyuwings.memotrace.ui
+
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.ui.theme.ThemeMode
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onlineMapEnabled: Boolean,
+    mapKeyConfigured: Boolean,
+    onOnlineMapEnabledChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
+    var showMapDisclosure by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val version = remember(context) { appVersion(context) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.settings_title)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            painterResource(R.drawable.ic_back),
+                            contentDescription = stringResource(R.string.back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { insets ->
+        Box(
+            modifier = Modifier.padding(insets).fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier.widthIn(max = 640.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                SettingsSection(title = stringResource(R.string.settings_appearance)) {
+                    Column(modifier = Modifier.selectableGroup()) {
+                        ThemeMode.entries.forEachIndexed { index, option ->
+                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                            ThemeOption(
+                                option = option,
+                                selected = option == themeMode,
+                                onSelect = { onThemeModeChange(option) },
+                            )
+                        }
+                    }
+                }
+                SettingsSection(title = stringResource(R.string.settings_map)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .toggleable(
+                                value = onlineMapEnabled,
+                                role = Role.Switch,
+                                onValueChange = { enable ->
+                                    if (enable) showMapDisclosure = true else onOnlineMapEnabledChange(false)
+                                },
+                            )
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.settings_online_map),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                stringResource(R.string.settings_online_map_description),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        Switch(checked = onlineMapEnabled, onCheckedChange = null)
+                    }
+                    if (!mapKeyConfigured) {
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        Text(
+                            text = stringResource(R.string.settings_map_key_missing),
+                            modifier = Modifier.padding(16.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+                if (version != null) {
+                    Text(
+                        text = stringResource(R.string.settings_version, version),
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showMapDisclosure) {
+        AlertDialog(
+            onDismissRequest = { showMapDisclosure = false },
+            title = { Text(stringResource(R.string.settings_online_map_allow)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(stringResource(R.string.settings_map_disclosure_provider))
+                    Text(stringResource(R.string.settings_map_disclosure_data))
+                    TextButton(onClick = { uriHandler.openUri("https://lbs.amap.com/pages/privacy/") }) {
+                        Text(stringResource(R.string.settings_map_privacy_link))
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showMapDisclosure = false
+                    onOnlineMapEnabledChange(true)
+                }) {
+                    Text(stringResource(R.string.settings_online_map_allow))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMapDisclosure = false }) {
+                    Text(stringResource(R.string.settings_online_map_decline))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingsSection(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            modifier = Modifier.padding(start = 4.dp).semantics { heading() },
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ThemeOption(option: ThemeMode, selected: Boolean, onSelect: () -> Unit) {
+    val label = when (option) {
+        ThemeMode.System -> R.string.settings_theme_system
+        ThemeMode.Light -> R.string.settings_theme_light
+        ThemeMode.Dark -> R.string.settings_theme_dark
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun appVersion(context: Context): String? =
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName

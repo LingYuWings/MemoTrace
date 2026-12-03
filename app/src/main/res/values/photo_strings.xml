@@ -1,0 +1,46 @@
+<resources>
+    <string name="photo_add">添加照片</string>
+    <string name="photo_route_list">路段清单</string>
+    <string name="photo_open_files">从文件选择原图</string>
+    <string name="photo_picker_missing">此设备没有可用的照片或文件选择器</string>
+    <string name="photo_choose_trip">选择要添加照片的旅行</string>
+    <string name="photo_empty_description">添加旅途中的照片，按拍摄时间回看行程。</string>
+    <string name="photo_date_unknown">时间未知</string>
+    <string name="photo_zone_unknown">时区未知</string>
+    <string name="photo_coordinates">%1$.5f, %2$.5f</string>
+    <string name="photo_location_missing">补填地点</string>
+    <string name="photo_edit_location">编辑地点</string>
+    <string name="photo_latitude">纬度</string>
+    <string name="photo_longitude">经度</string>
+    <string name="photo_wgs84">请输入 WGS84 经纬度</string>
+    <string name="photo_location_save_failed">地点保存失败，请重试</string>
+    <string name="photo_importing">正在导入照片</string>
+    <string name="photo_import_summary">已添加 %1$d 张 · 跳过 %2$d 张 · 失败 %3$d 张</string>
+    <string name="photo_import_failed">导入暂未完成，请重试</string>
+    <string name="photo_import_unsupported">不支持的图片 %d 张</string>
+    <string name="photo_import_unreadable">无法读取 %d 张</string>
+    <string name="photo_import_save_failed">无法保存 %d 张</string>
+    <string name="photo_import_over_limit">超出旅行容量 %d 张</string>
+    <string name="photo_import_location_restricted">%d 张未读到位置，可能被系统隐藏。授予相册与照片位置权限后从相册重新添加，或手动补填。</string>
+
+    <string name="album_title">选择照片</string>
+    <string name="album_selected">已选 %d 张</string>
+    <string name="album_add">添加</string>
+    <string name="album_add_count">添加 %d 张</string>
+    <string name="album_loading">正在读取相册</string>
+    <string name="album_empty">相册中没有可导入的 JPEG、HEIC 或 PNG 照片</string>
+    <string name="album_limit">这趟旅行最多还能添加 %d 张</string>
+    <string name="album_full">这趟旅行的照片已达上限</string>
+    <string name="album_permission_title">允许访问相册</string>
+    <string name="album_permission_description">迹忆需要读取相册中的原图，才能拿到照片里的拍摄时间和地点。系统选择器提供的照片会被去除位置信息。照片只在本机读取，不会上传。</string>
+    <string name="album_permission_grant">允许访问</string>
+    <string name="album_permission_settings">打开系统设置</string>
+    <string name="album_permission_denied">权限已被拒绝，请在系统设置的「权限」中允许访问照片。</string>
+    <string name="album_use_system_picker">改用系统选择器（不含位置）</string>
+    <string name="album_partial">当前只允许访问部分照片。</string>
+    <string name="album_partial_action">选择更多照片</string>
+    <string name="album_location_missing">未获得「照片位置」权限，导入的照片会缺少地点。</string>
+    <string name="album_location_action">授权</string>
+    <string name="album_photo_description">照片，%1$s</string>
+    <string name="album_photo_date_unknown">照片，日期未知</string>
+</resources>

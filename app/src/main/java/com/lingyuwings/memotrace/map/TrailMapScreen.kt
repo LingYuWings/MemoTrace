@@ -1,0 +1,476 @@
+package com.lingyuwings.memotrace.map
+
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.photo.TripPhoto
+import com.lingyuwings.memotrace.photo.photoThumbnailFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TrailMapScreen(
+    photos: List<TripPhoto>,
+    onlineMapEnabled: Boolean,
+    apiKey: String,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey),
+    onEditPhoto: ((TripPhoto) -> Unit)? = null,
+    onOpenTimeline: (() -> Unit)? = null,
+) {
+    val photosById = remember(photos) { photos.associateBy { it.id } }
+    val photoNumbers = remember(photos) { photos.mapIndexed { index, photo -> photo.id to index + 1 }.toMap() }
+    var listVisible by rememberSaveable { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<PhotoSegment?>(null) }
+    var markerPhotos by remember { mutableStateOf(emptyList<Long>()) }
+    var mapState by remember(onlineMapEnabled, apiKey, session.online) { mutableStateOf(MapLoadState.Loading) }
+    var mapAttempt by remember { mutableIntStateOf(0) }
+    val canShowMap = onlineMapEnabled && apiKey.isNotBlank() && session.online && session.trail.markers.isNotEmpty()
+
+    Column(modifier.fillMaxSize()) {
+        if (canShowMap) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                key(apiKey, mapAttempt) {
+                    AmapTrailView(
+                        apiKey = apiKey.trim(),
+                        session = session,
+                        onMarkerClick = { markerPhotos = it },
+                        onSegmentClick = { editing = it },
+                        onLoadState = { mapState = it },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            when (mapState) {
+                MapLoadState.Loading -> {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(
+                        stringResource(R.string.amap_loading_map),
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                MapLoadState.Failed -> MapMessage(
+                    R.string.amap_failed_map,
+                    R.string.amap_retry_map,
+                    { mapAttempt++ },
+                    onOpenTimeline,
+                )
+                MapLoadState.Ready -> Unit
+            }
+            MapLegend()
+            ExcludedPhotos(session.trail.excludedCount, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            Button(
+                onClick = { listVisible = true },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(stringResource(R.string.amap_segments))
+            }
+        } else {
+            SegmentList(
+                session = session,
+                photos = photosById,
+                numbers = photoNumbers,
+                onEdit = { editing = it },
+                modifier = Modifier.fillMaxSize(),
+                header = {
+                    when {
+                        session.trail.markers.isEmpty() -> MapMessage(
+                            R.string.amap_empty_points,
+                            onOpenTimeline = onOpenTimeline,
+                        )
+                        !onlineMapEnabled -> MapMessage(
+                            R.string.amap_disabled_map,
+                            R.string.amap_open_settings,
+                            onOpenSettings,
+                            onOpenTimeline,
+                        )
+                        apiKey.isBlank() -> MapMessage(
+                            R.string.amap_no_key_map,
+                            R.string.amap_open_settings,
+                            onOpenSettings,
+                            onOpenTimeline,
+                        )
+                        else -> MapMessage(R.string.amap_offline_map, onOpenTimeline = onOpenTimeline)
+                    }
+                },
+            )
+        }
+    }
+    if (listVisible && canShowMap && editing == null) {
+        ModalBottomSheet(
+            onDismissRequest = { listVisible = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            SegmentList(
+                session,
+                photosById,
+                photoNumbers,
+                onEdit = { editing = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+    editing?.takeIf { it in session.trail.segments }?.let { segment ->
+        SegmentEditor(
+            segment, session, photosById, photoNumbers,
+            onDismiss = { editing = null },
+        )
+    }
+    val selectedPhotos = markerPhotos.mapNotNull(photosById::get)
+    if (selectedPhotos.isNotEmpty()) {
+        MarkerPhotoSheet(
+            selectedPhotos,
+            onDismiss = { markerPhotos = emptyList() },
+            onEditPhoto = onEditPhoto?.let { edit ->
+                { photo ->
+                    markerPhotos = emptyList()
+                    edit(photo)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+fun RouteSegmentsScreen(
+    photos: List<TripPhoto>,
+    onlineMapEnabled: Boolean,
+    apiKey: String,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+    session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey),
+) {
+    val photosById = remember(photos) { photos.associateBy { it.id } }
+    val numbers = remember(photos) { photos.mapIndexed { index, photo -> photo.id to index + 1 }.toMap() }
+    var editing by remember { mutableStateOf<PhotoSegment?>(null) }
+    SegmentList(
+        session,
+        photosById,
+        numbers,
+        onEdit = { editing = it },
+        modifier = modifier.fillMaxSize(),
+        header = {
+            if (!onlineMapEnabled) {
+                MapMessage(R.string.amap_disabled_map, R.string.amap_open_settings, onOpenSettings)
+            } else if (apiKey.isBlank()) {
+                MapMessage(R.string.amap_no_key_map, R.string.amap_open_settings, onOpenSettings)
+            }
+        },
+    )
+    editing?.takeIf { it in session.trail.segments }?.let {
+        SegmentEditor(it, session, photosById, numbers, onDismiss = { editing = null })
+    }
+}
+
+@Composable
+private fun SegmentList(
+    session: TrailRouteSession,
+    photos: Map<Long, TripPhoto>,
+    numbers: Map<Long, Int>,
+    onEdit: (PhotoSegment) -> Unit,
+    modifier: Modifier = Modifier,
+    header: @Composable () -> Unit = {},
+) {
+    LazyColumn(modifier) {
+        item {
+            header()
+            Text(
+                stringResource(R.string.amap_segments),
+                Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.titleLarge,
+            )
+            ExcludedPhotos(session.trail.excludedCount, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            if (session.trail.segments.isEmpty()) {
+                Text(
+                    stringResource(R.string.amap_empty_segments),
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        itemsIndexed(session.trail.segments, key = { _, item -> item.identity }) { index, segment ->
+            val mode = session.mode(segment)
+            val status = session.status(segment)
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.amap_segment_number, index + 1)) },
+                supportingContent = {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(SegmentLabel(segment, photos, numbers))
+                        Text(segmentDetails(segment, mode, status))
+                        if (status == RouteStatus.Planning) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                },
+                modifier = Modifier.clickable(
+                    role = Role.Button,
+                    onClick = { onEdit(segment) },
+                ),
+            )
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SegmentEditor(
+    segment: PhotoSegment,
+    session: TrailRouteSession,
+    photos: Map<Long, TripPhoto>,
+    numbers: Map<Long, Int>,
+    onDismiss: () -> Unit,
+) {
+    val saved = session.mode(segment)
+    val status = session.status(segment)
+    var selected by rememberSaveable(segment.identity) { mutableStateOf(saved?.name) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(stringResource(R.string.amap_choose_mode), style = MaterialTheme.typography.headlineSmall)
+            Text(SegmentLabel(segment, photos, numbers), style = MaterialTheme.typography.bodyMedium)
+            Text(segmentDetails(segment, saved, status), style = MaterialTheme.typography.bodyMedium)
+            if (status == RouteStatus.Planning) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Column(Modifier.selectableGroup()) {
+                RouteMode.entries.forEach { mode ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                            selected = selected == mode.name,
+                            role = Role.RadioButton,
+                            onClick = { selected = mode.name },
+                        ).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(selected == mode.name, onClick = null)
+                        Text(stringResource(mode.label))
+                    }
+                }
+            }
+            Button(
+                onClick = {
+                    RouteMode.entries.firstOrNull { it.name == selected }?.let { session.save(segment, it) }
+                    onDismiss()
+                },
+                enabled = selected != null && selected != saved?.name,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.amap_save_mode))
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(if (saved == null) R.string.amap_skip_mode else R.string.cancel))
+                }
+                if (saved != null) {
+                    TextButton(onClick = {
+                        session.save(segment, null)
+                        onDismiss()
+                    }) {
+                        Text(stringResource(R.string.amap_clear_mode))
+                    }
+                    if (status in listOf(RouteStatus.Saved, RouteStatus.Failed, RouteStatus.NoRoute, RouteStatus.Reference)) {
+                        TextButton(onClick = {
+                            session.plan(segment)
+                            onDismiss()
+                        }) {
+                            Text(stringResource(R.string.amap_replan))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun segmentDetails(segment: PhotoSegment, mode: RouteMode?, status: RouteStatus?): String {
+    val distance = if (segment.distanceMeters < 1_000) {
+        stringResource(R.string.amap_meters, segment.distanceMeters)
+    } else {
+        stringResource(R.string.amap_kilometers, segment.distanceMeters / 1_000)
+    }
+    val statusLabel = status?.label ?: if (segment.isNearby) R.string.amap_unselected_near else R.string.amap_unselected_far
+    val modeName = mode?.let { stringResource(it.label) }
+    return listOfNotNull(distance, modeName, stringResource(statusLabel)).joinToString(" · ")
+}
+
+@Composable
+private fun SegmentLabel(segment: PhotoSegment, photos: Map<Long, TripPhoto>, numbers: Map<Long, Int>): String {
+    val start = photos[segment.fromId]?.capturedAtText ?: stringResource(R.string.amap_photo_number, numbers[segment.fromId] ?: 1)
+    val end = photos[segment.toId]?.capturedAtText ?: stringResource(R.string.amap_photo_number, numbers[segment.toId] ?: 1)
+    return stringResource(R.string.amap_endpoints, start, end)
+}
+
+@Composable
+private fun ExcludedPhotos(count: Int, modifier: Modifier) {
+    if (count > 0) {
+        Text(
+            pluralStringResource(R.plurals.amap_excluded_photos, count, count),
+            modifier,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun MapMessage(
+    message: Int,
+    action: Int? = null,
+    onAction: (() -> Unit)? = null,
+    onOpenTimeline: (() -> Unit)? = null,
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(stringResource(message), style = MaterialTheme.typography.bodyMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (action != null && onAction != null) {
+                    TextButton(onClick = onAction) { Text(stringResource(action)) }
+                }
+                if (onOpenTimeline != null) {
+                    TextButton(onClick = onOpenTimeline) { Text(stringResource(R.string.amap_open_timeline)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MapLegend() {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for ((style, label) in listOf(
+            TrailLineStyle.Nearby to R.string.amap_unselected_near,
+            TrailLineStyle.Distant to R.string.amap_unselected_far,
+            TrailLineStyle.Reference to R.string.amap_route_reference,
+        )) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Canvas(Modifier.width(22.dp).height(8.dp)) {
+                    val intervals = when (style) {
+                        TrailLineStyle.Nearby -> floatArrayOf(6.dp.toPx(), 3.dp.toPx())
+                        TrailLineStyle.Distant -> floatArrayOf(1.dp.toPx(), 4.dp.toPx())
+                        TrailLineStyle.Reference -> null
+                    }
+                    drawLine(
+                        Color(style.argb),
+                        start = center.copy(x = 0f),
+                        end = center.copy(x = size.width),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = if (style == TrailLineStyle.Distant) StrokeCap.Round else StrokeCap.Butt,
+                        pathEffect = intervals?.let { PathEffect.dashPathEffect(it) },
+                    )
+                }
+                Text(stringResource(label), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MarkerPhotoSheet(
+    photos: List<TripPhoto>,
+    onDismiss: () -> Unit,
+    onEditPhoto: ((TripPhoto) -> Unit)?,
+) {
+    var page by rememberSaveable(photos.first().id) { mutableIntStateOf(0) }
+    val index = page.coerceIn(0, photos.lastIndex)
+    val photo = photos[index]
+    val context = LocalContext.current
+    val thumbnail by produceState<ImageBitmap?>(null, photo.thumbnailFileName) {
+        value = null
+        value = withContext(Dispatchers.IO) {
+            BitmapFactory.decodeFile(photoThumbnailFile(context, photo.thumbnailFileName).absolutePath)?.asImageBitmap()
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(stringResource(R.string.amap_marker_photo_title), style = MaterialTheme.typography.headlineSmall)
+            thumbnail?.let {
+                Image(it, stringResource(R.string.amap_photo_number, index + 1), Modifier.fillMaxWidth().heightIn(max = 280.dp))
+            }
+            Text(photo.capturedAtText ?: stringResource(R.string.amap_photo_time_missing))
+            if (photos.size > 1) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { page = index - 1 }, enabled = index > 0) {
+                        Text(stringResource(R.string.amap_marker_previous))
+                    }
+                    Text(stringResource(R.string.amap_marker_index, index + 1, photos.size), Modifier.padding(vertical = 14.dp))
+                    TextButton(onClick = { page = index + 1 }, enabled = index < photos.lastIndex) {
+                        Text(stringResource(R.string.amap_marker_next))
+                    }
+                }
+            }
+            if (onEditPhoto != null) {
+                Button(onClick = { onEditPhoto(photo) }) { Text(stringResource(R.string.amap_marker_edit)) }
+            }
+        }
+    }
+}

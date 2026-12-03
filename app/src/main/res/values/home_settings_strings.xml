@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_empty_description">给旅程起个名字，再用照片记录一路的时间和地点。</string>
+    <string name="home_add_photos">添加照片</string>
+    <string name="home_add_photos_description">从系统相册选择照片</string>
+    <string name="home_trip_before_photos">先新建旅行，再选择要添加的照片。</string>
+    <string name="home_other_trips">更多旅行</string>
+    <plurals name="home_photo_count">
+        <item quantity="other">%d 张照片</item>
+    </plurals>
+
+    <string name="settings_title">设置</string>
+    <string name="settings_appearance">外观</string>
+    <string name="settings_theme_system">跟随系统</string>
+    <string name="settings_theme_light">浅色</string>
+    <string name="settings_theme_dark">深色</string>
+    <string name="settings_map">地图</string>
+    <string name="settings_online_map">在线地图</string>
+    <string name="settings_online_map_description">通过高德地图查看在线底图和规划路线</string>
+    <string name="settings_map_key_missing">当前版本未配置高德地图密钥，可继续查看本地足迹。</string>
+    <string name="settings_online_map_allow">启用在线地图</string>
+    <string name="settings_online_map_decline">暂不启用</string>
+    <string name="settings_map_disclosure_provider">高德开放平台地图 SDK 由北京高德图强科技有限公司提供。加载在线地图时，高德可能处理坐标、地图浏览区域和网络等设备信息。</string>
+    <string name="settings_map_disclosure_data">规划路线会向高德发送该段的起终点坐标、出行方式和所需的城市信息。照片、拍摄时间和旅行文字保存在设备上。你可随时在设置中关闭在线地图。</string>
+    <string name="settings_version">版本 %1$s</string>
+    <string name="settings_map_privacy_link">高德开放平台隐私政策</string>
+</resources>

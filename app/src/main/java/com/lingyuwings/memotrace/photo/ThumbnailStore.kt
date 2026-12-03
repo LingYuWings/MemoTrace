@@ -1,0 +1,64 @@
+package com.lingyuwings.memotrace.photo
+
+import android.content.ContentResolver
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+
+private const val THUMBNAIL_EDGE = 512
+private val supportedMimeTypes = setOf("image/jpeg", "image/png", "image/heic", "image/heif")
+
+fun photoThumbnailFile(context: Context, fileName: String): File =
+    File(thumbnailDirectory(context), fileName)
+
+private fun thumbnailDirectory(context: Context): File =
+    File(context.noBackupFilesDir, "photo-thumbnails")
+
+internal class UnsupportedPhotoException : IOException()
+
+// ImageDecoder samples to the requested dimensions and applies the encoded orientation.
+internal fun decodePhotoThumbnail(resolver: ContentResolver, uri: Uri): Bitmap =
+    ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+        if (info.mimeType !in supportedMimeTypes) throw UnsupportedPhotoException()
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        val width = info.size.width
+        val height = info.size.height
+        val longest = maxOf(width, height)
+        if (longest > THUMBNAIL_EDGE) {
+            decoder.setTargetSize(
+                (width.toLong() * THUMBNAIL_EDGE / longest).toInt().coerceAtLeast(1),
+                (height.toLong() * THUMBNAIL_EDGE / longest).toInt().coerceAtLeast(1),
+            )
+        }
+    }
+
+internal fun savePhotoThumbnail(context: Context, bitmap: Bitmap): File {
+    val directory = thumbnailDirectory(context)
+    if (!directory.mkdirs() && !directory.isDirectory) throw IOException("Thumbnail directory unavailable")
+    val keepAlpha = bitmap.hasAlpha()
+    val format = if (keepAlpha) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+    val extension = if (keepAlpha) "png" else "jpg"
+    val target = File(directory, "${UUID.randomUUID()}.$extension")
+    val temporary = File.createTempFile("import-", ".tmp", directory)
+    try {
+        temporary.outputStream().use { output ->
+            if (!bitmap.compress(format, 86, output)) throw IOException("Thumbnail encoding failed")
+        }
+        Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        return target
+    } finally {
+        temporary.delete()
+    }
+}
+
+internal fun removeUnreferencedThumbnails(context: Context, referencedFiles: Set<String>) {
+    thumbnailDirectory(context).listFiles()?.forEach { file ->
+        if (file.name !in referencedFiles) file.delete()
+    }
+}

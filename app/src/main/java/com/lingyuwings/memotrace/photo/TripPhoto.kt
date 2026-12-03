@@ -1,0 +1,125 @@
+package com.lingyuwings.memotrace.photo
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Ignore
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import com.lingyuwings.memotrace.trip.Trip
+import kotlinx.coroutines.flow.Flow
+
+@Entity(
+    tableName = "trip_photos",
+    foreignKeys = [
+        ForeignKey(
+            entity = Trip::class,
+            parentColumns = ["id"],
+            childColumns = ["tripId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["tripId", "sourceUri"], unique = true),
+        Index(value = ["tripId", "contentHash"], unique = true),
+    ],
+)
+data class TripPhoto(
+    val tripId: Long,
+    val sourceUri: String,
+    val contentHash: String,
+    val thumbnailFileName: String,
+    val capturedAtMillis: Long?,
+    val capturedAtText: String?,
+    val captureTimeSource: String?,
+    val captureOffset: String?,
+    val originalLatitude: Double?,
+    val originalLongitude: Double?,
+    val manualLatitude: Double? = null,
+    val manualLongitude: Double? = null,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+) {
+    @get:Ignore
+    val latitude: Double? get() = manualLatitude ?: originalLatitude
+
+    @get:Ignore
+    val longitude: Double? get() = manualLongitude ?: originalLongitude
+
+    @get:Ignore
+    val captureOffsetKnown: Boolean
+        get() = captureOffset != null || captureTimeSource == CaptureTimeSource.MEDIA.name
+}
+
+data class TripPhotoCount(val tripId: Long, val count: Int)
+
+@Dao
+abstract class TripPhotoDao {
+    @Query(
+        """
+        SELECT * FROM trip_photos WHERE tripId = :tripId
+        ORDER BY capturedAtMillis IS NULL, capturedAtMillis, id
+        """,
+    )
+    abstract fun observePhotos(tripId: Long): Flow<List<TripPhoto>>
+
+    @Query("SELECT * FROM trip_photos WHERE tripId = :tripId ORDER BY capturedAtMillis IS NULL, capturedAtMillis, id LIMIT 1")
+    abstract fun observeCover(tripId: Long): Flow<TripPhoto?>
+
+    @Query("SELECT tripId, COUNT(*) AS count FROM trip_photos GROUP BY tripId")
+    abstract fun observePhotoCounts(): Flow<List<TripPhotoCount>>
+
+    @Query("SELECT COUNT(*) FROM trip_photos WHERE tripId = :tripId")
+    abstract suspend fun count(tripId: Long): Int
+
+    @Query("SELECT * FROM trip_photos WHERE tripId = :tripId AND sourceUri = :uri")
+    abstract suspend fun findByUri(tripId: Long, uri: String): TripPhoto?
+
+    @Query("SELECT * FROM trip_photos WHERE tripId = :tripId AND contentHash = :hash")
+    abstract suspend fun findByHash(tripId: Long, hash: String): TripPhoto?
+
+    @Query("SELECT thumbnailFileName FROM trip_photos")
+    abstract suspend fun thumbnailFileNames(): List<String>
+
+    @Insert
+    abstract suspend fun insert(photo: TripPhoto): Long
+
+    @Query(
+        """
+        UPDATE trip_photos
+        SET capturedAtMillis = :millis, capturedAtText = :text,
+            captureTimeSource = :source, captureOffset = :captureOffset,
+            originalLatitude = :latitude, originalLongitude = :longitude
+        WHERE id = :photoId
+        """,
+    )
+    abstract suspend fun updateOriginalMetadata(
+        photoId: Long,
+        millis: Long?,
+        text: String?,
+        source: String?,
+        captureOffset: String?,
+        latitude: Double?,
+        longitude: Double?,
+    )
+
+    suspend fun setPhotoLocation(tripId: Long, photoId: Long, latitude: Double, longitude: Double) {
+        require(latitude in -90.0..90.0 && longitude in -180.0..180.0)
+        updateManualLocation(tripId, photoId, latitude, longitude)
+    }
+
+    @Query(
+        """
+        UPDATE trip_photos
+        SET manualLatitude = :latitude, manualLongitude = :longitude
+        WHERE tripId = :tripId AND id = :photoId
+        """,
+    )
+    protected abstract suspend fun updateManualLocation(
+        tripId: Long,
+        photoId: Long,
+        latitude: Double,
+        longitude: Double,
+    )
+}

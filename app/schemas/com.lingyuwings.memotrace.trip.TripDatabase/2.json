@@ -1,0 +1,159 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "793fd8fe9c8395e63a169a2029d6b289",
+    "entities": [
+      {
+        "tableName": "trips",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`title` TEXT NOT NULL, `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `captureTimeZoneId` TEXT)",
+        "fields": [
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "captureTimeZoneId",
+            "columnName": "captureTimeZoneId",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "trip_photos",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`tripId` INTEGER NOT NULL, `sourceUri` TEXT NOT NULL, `contentHash` TEXT NOT NULL, `thumbnailFileName` TEXT NOT NULL, `capturedAtMillis` INTEGER, `capturedAtText` TEXT, `captureTimeSource` TEXT, `captureOffset` TEXT, `originalLatitude` REAL, `originalLongitude` REAL, `manualLatitude` REAL, `manualLongitude` REAL, `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, FOREIGN KEY(`tripId`) REFERENCES `trips`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "tripId",
+            "columnName": "tripId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceUri",
+            "columnName": "sourceUri",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contentHash",
+            "columnName": "contentHash",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "thumbnailFileName",
+            "columnName": "thumbnailFileName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "capturedAtMillis",
+            "columnName": "capturedAtMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "capturedAtText",
+            "columnName": "capturedAtText",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "captureTimeSource",
+            "columnName": "captureTimeSource",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "captureOffset",
+            "columnName": "captureOffset",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "originalLatitude",
+            "columnName": "originalLatitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "originalLongitude",
+            "columnName": "originalLongitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "manualLatitude",
+            "columnName": "manualLatitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "manualLongitude",
+            "columnName": "manualLongitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_trip_photos_tripId_sourceUri",
+            "unique": true,
+            "columnNames": [
+              "tripId",
+              "sourceUri"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_trip_photos_tripId_sourceUri` ON `${TABLE_NAME}` (`tripId`, `sourceUri`)"
+          },
+          {
+            "name": "index_trip_photos_tripId_contentHash",
+            "unique": true,
+            "columnNames": [
+              "tripId",
+              "contentHash"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_trip_photos_tripId_contentHash` ON `${TABLE_NAME}` (`tripId`, `contentHash`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "trips",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "tripId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '793fd8fe9c8395e63a169a2029d6b289')"
+    ]
+  }
+}

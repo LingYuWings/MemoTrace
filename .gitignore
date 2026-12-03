@@ -1,0 +1,54 @@
+# Gradle & Kotlin
+.gradle/
+.gradle-user/
+.kotlin/
+build/
+app/release/
+.cxx/
+.externalNativeBuild/
+docs/
+
+# Android build outputs & profiling
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.hprof
+captures/
+
+# Local config, signing & secrets
+local.properties
+.android/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+keystore.properties
+signing.properties
+.env
+.env.*
+
+# IDE & editors
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# JVM & tool logs
+hs_err_pid*.log
+replay_pid*.log
+*.log
+
+
+# OS files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+._*
+*~
+
+AGENTS.md

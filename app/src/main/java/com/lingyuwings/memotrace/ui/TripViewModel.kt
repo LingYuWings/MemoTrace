@@ -1,0 +1,105 @@
+package com.lingyuwings.memotrace.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.lingyuwings.memotrace.photo.PhotoImportResult
+import com.lingyuwings.memotrace.photo.PhotoImporter
+import com.lingyuwings.memotrace.trip.Trip
+import com.lingyuwings.memotrace.trip.TripDatabase
+import com.lingyuwings.memotrace.trip.TripRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class TripViewModel(application: Application) : AndroidViewModel(application) {
+    private val database = TripDatabase.get(application)
+    private val repository = TripRepository(database.tripDao())
+    private val importer = PhotoImporter(application, database)
+
+    val photoCounts = database.photoDao().observePhotoCounts()
+        .map { counts -> counts.associate { it.tripId to it.count } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    private val mutableImports = MutableStateFlow<Map<Long, PhotoImportState>>(emptyMap())
+    val imports = mutableImports.asStateFlow()
+
+    val trips: StateFlow<List<Trip>?> = repository.observeTrips().stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        null,
+    )
+
+    private val mutableCreation = MutableStateFlow<TripCreation>(TripCreation.Idle)
+    val creation = mutableCreation.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            try {
+                importer.cleanUpThumbnails()
+            } catch (_: android.database.sqlite.SQLiteException) {
+                // Thumbnail cleanup is best effort and must not block the journal.
+            }
+        }
+    }
+
+    fun createTrip(title: String) {
+        val state = mutableCreation.value
+        if (state == TripCreation.Saving || state is TripCreation.Saved) return
+        mutableCreation.value = TripCreation.Saving
+        viewModelScope.launch {
+            mutableCreation.value = try {
+                TripCreation.Saved(repository.createTrip(title))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                TripCreation.Failed
+            }
+        }
+    }
+
+    fun clearCreation() {
+        mutableCreation.value = TripCreation.Idle
+    }
+
+    fun observePhotos(tripId: Long) = database.photoDao().observePhotos(tripId)
+    fun observeCover(tripId: Long) = database.photoDao().observeCover(tripId)
+
+    fun importPhotos(tripId: Long, uris: List<Uri>) {
+        if (uris.isEmpty() || mutableImports.value[tripId] == PhotoImportState.Running) return
+        mutableImports.value += tripId to PhotoImportState.Running
+        viewModelScope.launch {
+            val status = try {
+                PhotoImportState.Completed(importer.importPhotos(tripId, uris))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                PhotoImportState.Failed
+            }
+            mutableImports.value += tripId to status
+        }
+    }
+
+    suspend fun setPhotoLocation(tripId: Long, photoId: Long, latitude: Double, longitude: Double) {
+        database.photoDao().setPhotoLocation(tripId, photoId, latitude, longitude)
+    }
+}
+
+sealed interface PhotoImportState {
+    data object Running : PhotoImportState
+    data object Failed : PhotoImportState
+    data class Completed(val result: PhotoImportResult) : PhotoImportState
+}
+
+sealed interface TripCreation {
+    data object Idle : TripCreation
+    data object Saving : TripCreation
+    data object Failed : TripCreation
+    data class Saved(val id: Long) : TripCreation
+}
