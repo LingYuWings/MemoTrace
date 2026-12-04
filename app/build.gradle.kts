@@ -1,4 +1,3 @@
-import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -6,23 +5,6 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
-}
-
-val localConfig = rootProject.layout.projectDirectory.file("local.properties").asFile
-val localProperties = Properties().apply {
-    if (localConfig.isFile) localConfig.inputStream().use(::load)
-}
-val amapAndroidKey = providers.environmentVariable("AMAP_ANDROID_KEY").orNull
-    ?.takeIf(String::isNotBlank)
-    ?: localProperties.getProperty("amap.androidKey", "").trim()
-require(amapAndroidKey.matches(Regex("[A-Za-z0-9_-]*"))) {
-    "AMAP_ANDROID_KEY contains unexpected characters"
-}
-val googleMapsKey = providers.environmentVariable("GOOGLE_MAPS_KEY").orNull
-    ?.takeIf(String::isNotBlank)
-    ?: localProperties.getProperty("google.mapsKey", "").trim()
-require(googleMapsKey.matches(Regex("[A-Za-z0-9_-]*"))) {
-    "GOOGLE_MAPS_KEY contains unexpected characters"
 }
 
 android {
@@ -33,16 +15,12 @@ android {
         applicationId = "com.lingyuwings.memotrace"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
-        manifestPlaceholders["amapAndroidKey"] = amapAndroidKey
-        buildConfigField("String", "AMAP_ANDROID_KEY", "\"$amapAndroidKey\"")
-        buildConfigField("String", "GOOGLE_MAPS_KEY", "\"$googleMapsKey\"")
+        versionCode = 3
+        versionName = "0.2.1"
     }
 
     buildFeatures {
         compose = true
-        buildConfig = true
     }
 
     compileOptions {

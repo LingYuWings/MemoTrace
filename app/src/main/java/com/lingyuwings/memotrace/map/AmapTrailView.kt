@@ -22,11 +22,12 @@ import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.TextureMapView
 import com.amap.api.maps.model.BitmapDescriptorFactory
+import com.amap.api.maps.model.CameraPosition
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.LatLngBounds
 import com.amap.api.maps.model.MarkerOptions
 import com.amap.api.maps.model.PolylineOptions
-import com.lingyuwings.memotrace.R
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 internal enum class MapLoadState { Loading, Ready, Failed }
@@ -40,15 +41,18 @@ internal enum class TrailLineStyle(val argb: Int) {
 @Composable
 internal fun AmapTrailView(
     apiKey: String,
+    groups: List<PhotoPlaceGroup>,
     session: TrailRouteSession,
-    onMarkerClick: (List<Long>) -> Unit,
+    onGroupClick: (PhotoPlaceGroup) -> Unit,
     onSegmentClick: (PhotoSegment) -> Unit,
     onLoadState: (MapLoadState) -> Unit,
     modifier: Modifier = Modifier,
+    focusGroupKey: String? = null,
+    onFocusConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val currentMarkerClick by rememberUpdatedState(onMarkerClick)
+    val currentGroupClick by rememberUpdatedState(onGroupClick)
     val currentSegmentClick by rememberUpdatedState(onSegmentClick)
     val currentLoadState by rememberUpdatedState(onLoadState)
     var state by remember { mutableStateOf(MapLoadState.Loading) }
@@ -57,18 +61,23 @@ internal fun AmapTrailView(
         AmapTrailController(
             context,
             apiKey,
-            onMarker = { currentMarkerClick(it) },
+            onGroup = { currentGroupClick(it) },
             onSegment = { currentSegmentClick(it) },
             onLoad = { state = it },
         )
     }
-    val markers = session.trail.markers
     val segments = session.trail.segments.associateWith { session.geometry(it) }
     AndroidView(
         factory = { view.create() },
         modifier = modifier,
-        update = { view.draw(markers, segments, dark) },
+        update = { view.draw(groups, segments, dark) },
     )
+    LaunchedEffect(focusGroupKey, groups, state) {
+        if (focusGroupKey != null && state == MapLoadState.Ready) {
+            groups.firstOrNull { it.key == focusGroupKey }?.let { view.focusOn(it) }
+            onFocusConsumed()
+        }
+    }
     DisposableEffect(lifecycle, view) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -96,7 +105,7 @@ internal fun AmapTrailView(
 private class AmapTrailController(
     private val context: Context,
     private val key: String,
-    private val onMarker: (List<Long>) -> Unit,
+    private val onGroup: (PhotoPlaceGroup) -> Unit,
     private val onSegment: (PhotoSegment) -> Unit,
     private val onLoad: (MapLoadState) -> Unit,
 ) {
@@ -107,10 +116,12 @@ private class AmapTrailController(
     private var loaded = false
     private var cameraFitted = false
     private var dark: Boolean? = null
-    private var markers = emptyMap<Wgs84, List<Long>>()
+    private var currentZoom = 14.0
+    private var lastClusteredZoom = Double.NaN
+    private var groups = emptyList<PhotoPlaceGroup>()
     private var segments = emptyMap<PhotoSegment, List<List<RoutePoint>>?>()
     private var mapCoordinates = emptyMap<Wgs84, LatLng>()
-    private val markerIds = mutableMapOf<String, List<Long>>()
+    private val clusterByMarkerId = mutableMapOf<String, MapGroupCluster>()
     private val polylineIds = mutableMapOf<String, PhotoSegment>()
 
     fun create(): View {
@@ -126,15 +137,34 @@ private class AmapTrailController(
             controller.uiSettings.isTiltGesturesEnabled = false
             controller.uiSettings.isRotateGesturesEnabled = false
             controller.setOnMarkerClickListener { marker ->
-                markerIds[marker.id]?.let(onMarker)
+                val cluster = clusterByMarkerId[marker.id] ?: return@setOnMarkerClickListener true
+                val single = cluster.singleGroup
+                if (single != null) {
+                    onGroup(single)
+                } else {
+                    zoomIntoCluster(cluster)
+                }
                 true
             }
             controller.setOnPolylineClickListener { polyline ->
                 polylineIds[polyline.id]?.let(onSegment)
             }
+            controller.setOnCameraChangeListener(object : AMap.OnCameraChangeListener {
+                override fun onCameraChange(position: CameraPosition?) = Unit
+
+                override fun onCameraChangeFinish(position: CameraPosition?) {
+                    val zoom = position?.zoom?.toDouble() ?: return
+                    currentZoom = zoom
+                    if (lastClusteredZoom.isNaN() || abs(zoom - lastClusteredZoom) >= 0.35) {
+                        redrawOverlays()
+                    }
+                }
+            })
             controller.setOnMapLoadedListener {
                 loaded = true
                 fitInitialCamera()
+                currentZoom = controller.cameraPosition?.zoom?.toDouble() ?: currentZoom
+                redrawOverlays()
                 onLoad(MapLoadState.Ready)
             }
             container.addView(view, FrameLayout.LayoutParams(-1, -1))
@@ -149,64 +179,110 @@ private class AmapTrailController(
     }
 
     fun draw(
-        newMarkers: Map<Wgs84, List<Long>>,
+        newGroups: List<PhotoPlaceGroup>,
         newSegments: Map<PhotoSegment, List<List<RoutePoint>>?>,
         useDarkMap: Boolean,
     ) {
         val map = map ?: return
         try {
-            if (dark != useDarkMap) {
+            val themeChanged = dark != useDarkMap
+            if (themeChanged) {
                 map.mapType = if (useDarkMap) AMap.MAP_TYPE_NIGHT else AMap.MAP_TYPE_NORMAL
                 dark = useDarkMap
             }
-            if (newMarkers == markers && newSegments == segments) return
-            if (newMarkers.keys != markers.keys) {
-                mapCoordinates = newMarkers.keys.associateWith { it.toAmapCoordinate(context) }
+            if (!themeChanged && newGroups == groups && newSegments == segments) return
+            val allPoints = buildSet {
+                newGroups.forEach { add(it.center) }
+                newSegments.keys.forEach {
+                    add(it.from)
+                    add(it.to)
+                }
             }
-            markers = newMarkers
+            if (allPoints != mapCoordinates.keys) {
+                mapCoordinates = allPoints.associateWith { it.toAmapCoordinate(context) }
+            }
+            groups = newGroups
             segments = newSegments
-            map.clear()
-            markerIds.clear()
-            polylineIds.clear()
-
-            for ((segment, geometry) in segments) {
-                val style = when {
-                    geometry != null -> TrailLineStyle.Reference
-                    segment.isNearby -> TrailLineStyle.Nearby
-                    else -> TrailLineStyle.Distant
-                }
-                val lines = geometry?.map { segmentLine ->
-                    segmentLine.map { LatLng(it.latitude, it.longitude) }
-                } ?: listOf(
-                    listOfNotNull(mapCoordinates[segment.from], mapCoordinates[segment.to]),
-                )
-                for (line in lines) {
-                    if (line.size < 2) continue
-                    val options = PolylineOptions().addAll(line).color(style.argb)
-                        .width(6 * density)
-                        .zIndex(if (geometry != null) 2f else 1f)
-                        .setDottedLine(style != TrailLineStyle.Reference)
-                        .setDottedLineType(
-                            if (style == TrailLineStyle.Nearby) PolylineOptions.DOTTEDLINE_TYPE_SQUARE
-                            else PolylineOptions.DOTTEDLINE_TYPE_CIRCLE,
-                        )
-                    map.addPolyline(options)?.let { polylineIds[it.id] = segment }
-                }
-            }
-            val icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_CYAN)
-            for ((point, ids) in markers) {
-                val coordinate = mapCoordinates.getValue(point)
-                val marker = map.addMarker(
-                    MarkerOptions().position(coordinate).icon(icon)
-                        .title(context.resources.getQuantityString(R.plurals.amap_marker_photos, ids.size, ids.size)),
-                )
-                if (marker != null) markerIds[marker.id] = ids
-            }
             fitInitialCamera()
+            redrawOverlays()
         } catch (_: Exception) {
             onLoad(MapLoadState.Failed)
         } catch (_: LinkageError) {
             onLoad(MapLoadState.Failed)
+        }
+    }
+
+    fun focusOn(group: PhotoPlaceGroup) {
+        val map = map ?: return
+        val coord = mapCoordinates[group.center] ?: group.center.toAmapCoordinate(context)
+        val targetZoom = maxOf(map.cameraPosition?.zoom ?: 15f, 16f).coerceAtMost(18f)
+        map.animateCamera(CameraUpdateFactory.newLatLngZoom(coord, targetZoom))
+    }
+
+    private fun zoomIntoCluster(cluster: MapGroupCluster) {
+        val map = map ?: return
+        val coords = cluster.groups.map { mapCoordinates[it.center] ?: it.center.toAmapCoordinate(context) }
+        val current = map.cameraPosition?.zoom ?: currentZoom.toFloat()
+        if (coords.size < 2 || coords.distinct().size < 2) {
+            map.animateCamera(CameraUpdateFactory.newLatLngZoom(coords.first(), (current + 2f).coerceAtMost(19f)))
+            return
+        }
+        val bounds = LatLngBounds.builder()
+        coords.forEach(bounds::include)
+        val built = bounds.build()
+        map.animateCamera(CameraUpdateFactory.newLatLngBounds(built, (72 * density).toInt()))
+    }
+
+    private fun redrawOverlays() {
+        val map = map ?: return
+        val useDark = dark ?: false
+        map.clear()
+        clusterByMarkerId.clear()
+        polylineIds.clear()
+
+        for ((segment, geometry) in segments) {
+            val style = when {
+                geometry != null -> TrailLineStyle.Reference
+                segment.isNearby -> TrailLineStyle.Nearby
+                else -> TrailLineStyle.Distant
+            }
+            val lines = geometry?.map { segmentLine ->
+                segmentLine.map { LatLng(it.latitude, it.longitude) }
+            } ?: listOf(
+                listOfNotNull(mapCoordinates[segment.from], mapCoordinates[segment.to]),
+            )
+            for (line in lines) {
+                if (line.size < 2) continue
+                val options = PolylineOptions().addAll(line).color(style.argb)
+                    .width(6 * density)
+                    .zIndex(if (geometry != null) 2f else 1f)
+                    .setDottedLine(style != TrailLineStyle.Reference)
+                    .setDottedLineType(
+                        if (style == TrailLineStyle.Nearby) PolylineOptions.DOTTEDLINE_TYPE_SQUARE
+                        else PolylineOptions.DOTTEDLINE_TYPE_CIRCLE,
+                    )
+                map.addPolyline(options)?.let { polylineIds[it.id] = segment }
+            }
+        }
+
+        val clusterRadiusPx = if (currentZoom >= 17.5) 22.0 * density else 68.0 * density
+        val clusters = clusterMapGroups(
+            groups = groups,
+            zoom = currentZoom,
+            clusterRadiusPx = clusterRadiusPx,
+            tileSize = DEFAULT_TILE_SIZE_PX * density.coerceIn(1f, 2.5f),
+        )
+        lastClusteredZoom = currentZoom
+        for (cluster in clusters) {
+            val coord = mapCoordinates[cluster.center] ?: cluster.center.toAmapCoordinate(context)
+            val iconBitmap = createGroupMarkerBitmap(context, cluster, useDark)
+            val marker = map.addMarker(
+                MarkerOptions()
+                    .position(coord)
+                    .anchor(0.5f, 1.0f)
+                    .icon(BitmapDescriptorFactory.fromBitmap(iconBitmap)),
+            )
+            if (marker != null) clusterByMarkerId[marker.id] = cluster
         }
     }
 
@@ -234,16 +310,17 @@ private class AmapTrailController(
 
     private fun fitInitialCamera() {
         val map = map ?: return
-        val points = mapCoordinates.values.distinct()
+        val points = groups.mapNotNull { mapCoordinates[it.center] }.distinct()
         if (!loaded || cameraFitted || points.isEmpty()) return
         val update = if (points.size == 1) {
             CameraUpdateFactory.newLatLngZoom(points.single(), 15f)
         } else {
             val bounds = LatLngBounds.builder()
             points.forEach(bounds::include)
-            CameraUpdateFactory.newLatLngBounds(bounds.build(), (24 * density).toInt())
+            CameraUpdateFactory.newLatLngBounds(bounds.build(), (56 * density).toInt())
         }
         map.moveCamera(update)
+        currentZoom = map.cameraPosition?.zoom?.toDouble() ?: currentZoom
         cameraFitted = true
     }
 }

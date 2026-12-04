@@ -28,6 +28,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,15 +37,16 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.lingyuwings.memotrace.BuildConfig
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
+import com.lingyuwings.memotrace.map.PhotoPlaceGroup
 import com.lingyuwings.memotrace.map.RouteSegmentsScreen
 import com.lingyuwings.memotrace.map.TrailMapScreen
+import com.lingyuwings.memotrace.map.buildPhotoPlaceGroups
 import com.lingyuwings.memotrace.map.rememberTrailRouteSession
-import com.lingyuwings.memotrace.map.resolveMapApiKey
 import com.lingyuwings.memotrace.photo.TripPhoto
+import com.lingyuwings.memotrace.trip.PlaceGroupLabel
 import com.lingyuwings.memotrace.trip.Trip
 import com.lingyuwings.memotrace.ui.theme.standardFastEffects
 
@@ -54,6 +56,7 @@ internal fun TripDetailScreen(
     tripId: Long,
     trips: List<Trip>?,
     photos: List<TripPhoto>,
+    groupLabels: List<PlaceGroupLabel>,
     importState: PhotoImportState?,
     onlineMapEnabled: Boolean,
     mapProvider: MapProvider,
@@ -62,16 +65,20 @@ internal fun TripDetailScreen(
     onAddPhotos: () -> Unit,
     onOpenFiles: () -> Unit,
     onSaveLocation: suspend (TripPhoto, PhotoLocation) -> Unit,
+    onRenameGroup: suspend (PhotoPlaceGroup, String) -> Unit,
     onBack: () -> Unit,
 ) {
     val trip = trips?.firstOrNull { it.id == tripId }
     var page by rememberSaveable(tripId) { mutableStateOf(TripPage.Timeline) }
     var showSegments by rememberSaveable(tripId) { mutableStateOf(false) }
     var editingPhotoId by rememberSaveable(tripId) { mutableStateOf<Long?>(null) }
-    val apiKey = when (mapProvider) {
-        MapProvider.Amap -> resolveMapApiKey(userApiKeys.amap, BuildConfig.AMAP_ANDROID_KEY)
-        MapProvider.Google -> resolveMapApiKey(userApiKeys.google, BuildConfig.GOOGLE_MAPS_KEY)
+    var selectedGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
+    var mapFocusGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
+    val placeGroups = remember(photos, groupLabels) { buildPhotoPlaceGroups(photos, groupLabels) }
+    val unlocatedCount = remember(photos, placeGroups) {
+        photos.size - placeGroups.sumOf { it.photos.size }
     }
+    val apiKey = userApiKeys.forProvider(mapProvider)
     val session = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey, mapProvider, tripId = tripId)
     val importing = importState == PhotoImportState.Running
 
@@ -124,7 +131,12 @@ internal fun TripDetailScreen(
                         TripPage.entries.forEach { tab ->
                             Tab(
                                 selected = tab == page,
-                                onClick = { page = tab },
+                                onClick = {
+                                    if (tab == TripPage.Groups && page == TripPage.Groups) {
+                                        selectedGroupKey = null
+                                    }
+                                    page = tab
+                                },
                                 text = { Text(stringResource(tab.title)) },
                             )
                         }
@@ -139,14 +151,35 @@ internal fun TripDetailScreen(
                     ) { current ->
                         when (current) {
                             TripPage.Timeline -> PhotoTimeline(photos, onEditLocation = { editingPhotoId = it.id })
+                            TripPage.Groups -> PlaceGroupsScreen(
+                                groups = placeGroups,
+                                unlocatedCount = unlocatedCount,
+                                selectedGroupKey = selectedGroupKey,
+                                onSelectGroup = { selectedGroupKey = it },
+                                onRenameGroup = onRenameGroup,
+                                onLocateOnMap = { group ->
+                                    mapFocusGroupKey = group.key
+                                    page = TripPage.Map
+                                },
+                                onEditLocation = { editingPhotoId = it.id },
+                                onOpenTimeline = { page = TripPage.Timeline },
+                                modifier = Modifier.fillMaxSize(),
+                            )
                             TripPage.Map -> TrailMapScreen(
                                 photos = photos,
+                                groups = placeGroups,
                                 onlineMapEnabled = onlineMapEnabled,
                                 apiKey = apiKey,
                                 onOpenSettings = onOpenSettings,
                                 modifier = Modifier.fillMaxSize(),
                                 mapProvider = mapProvider,
                                 session = session,
+                                focusGroupKey = mapFocusGroupKey,
+                                onFocusConsumed = { mapFocusGroupKey = null },
+                                onOpenGroup = { group ->
+                                    selectedGroupKey = group.key
+                                    page = TripPage.Groups
+                                },
                                 onEditPhoto = { editingPhotoId = it.id },
                                 onOpenTimeline = { page = TripPage.Timeline },
                             )
@@ -185,6 +218,7 @@ internal fun TripDetailScreen(
 
 private enum class TripPage(val title: Int) {
     Timeline(R.string.trip_timeline),
+    Groups(R.string.trip_groups),
     Map(R.string.trip_map),
 }
 

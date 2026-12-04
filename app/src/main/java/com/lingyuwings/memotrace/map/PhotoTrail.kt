@@ -62,7 +62,7 @@ internal fun buildPhotoTrail(photos: List<TrailPhoto>): PhotoTrail {
     )
 }
 
-private fun distanceBetween(from: Wgs84, to: Wgs84): Double {
+internal fun distanceBetween(from: Wgs84, to: Wgs84): Double {
     val fromLatitude = Math.toRadians(from.latitude)
     val toLatitude = Math.toRadians(to.latitude)
     val latitudeDiff = toLatitude - fromLatitude

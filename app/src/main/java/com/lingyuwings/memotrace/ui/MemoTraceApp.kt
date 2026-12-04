@@ -31,7 +31,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.lingyuwings.memotrace.BuildConfig
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
@@ -90,6 +89,7 @@ fun MemoTraceApp(
     ) { launchFilePicker() }
     val openTrip: (Long) -> Unit = { id -> controller.navigate("trips/$id") { launchSingleTop = true } }
     val openSettings: () -> Unit = { controller.navigate("settings") { launchSingleTop = true } }
+    val openApiKeySettings: () -> Unit = { controller.navigate("settings/api-key") { launchSingleTop = true } }
     val openPhotoFiles: (Long) -> Unit = { id ->
         if (pendingTripId == null && imports[id] != PhotoImportState.Running) {
             pendingTripId = id
@@ -164,10 +164,13 @@ fun MemoTraceApp(
             val id = requireNotNull(entry.arguments).getLong("tripId")
             val photos by remember(id) { model.observePhotos(id) }
                 .collectAsStateWithLifecycle(initialValue = emptyList())
+            val groupLabels by remember(id) { model.observeGroupLabels(id) }
+                .collectAsStateWithLifecycle(initialValue = emptyList())
             TripDetailScreen(
                 tripId = id,
                 trips = trips,
                 photos = photos,
+                groupLabels = groupLabels,
                 importState = imports[id],
                 onlineMapEnabled = onlineMapEnabled,
                 mapProvider = mapProvider,
@@ -177,6 +180,15 @@ fun MemoTraceApp(
                 onOpenFiles = { openPhotoFiles(id) },
                 onSaveLocation = { photo, location ->
                     model.setPhotoLocation(id, photo.id, location.latitude, location.longitude)
+                },
+                onRenameGroup = { group, name ->
+                    model.setPlaceGroupName(
+                        tripId = id,
+                        groupKey = group.key,
+                        rawName = name,
+                        latitude = group.center.latitude,
+                        longitude = group.center.longitude,
+                    )
                 },
                 onBack = { controller.popBackStack() },
             )
@@ -207,12 +219,15 @@ fun MemoTraceApp(
                 mapProvider = mapProvider,
                 onMapProviderChange = onMapProviderChange,
                 userApiKeys = userApiKeys,
-                bundledApiKeys = MapApiKeys(
-                    amap = BuildConfig.AMAP_ANDROID_KEY,
-                    google = BuildConfig.GOOGLE_MAPS_KEY,
-                ),
-                onUserApiKeyChange = onUserApiKeyChange,
+                onOpenApiKeySettings = openApiKeySettings,
                 onOnlineMapEnabledChange = onOnlineMapEnabledChange,
+                onBack = { controller.popBackStack() },
+            )
+        }
+        composable("settings/api-key") {
+            ApiKeySettingsScreen(
+                userApiKeys = userApiKeys,
+                onUserApiKeyChange = onUserApiKeyChange,
                 onBack = { controller.popBackStack() },
             )
         }

@@ -62,14 +62,18 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TrailMapScreen(
+internal fun TrailMapScreen(
     photos: List<TripPhoto>,
+    groups: List<PhotoPlaceGroup>,
     onlineMapEnabled: Boolean,
     apiKey: String,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     mapProvider: MapProvider = MapProvider.Amap,
     session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey, mapProvider),
+    focusGroupKey: String? = null,
+    onFocusConsumed: () -> Unit = {},
+    onOpenGroup: ((PhotoPlaceGroup) -> Unit)? = null,
     onEditPhoto: ((TripPhoto) -> Unit)? = null,
     onOpenTimeline: (() -> Unit)? = null,
 ) {
@@ -80,38 +84,77 @@ fun TrailMapScreen(
     var markerPhotos by remember { mutableStateOf(emptyList<Long>()) }
     var mapState by remember(mapProvider, onlineMapEnabled, apiKey, session.online) { mutableStateOf(MapLoadState.Loading) }
     var mapAttempt by remember { mutableIntStateOf(0) }
-    val canShowMap = onlineMapEnabled && mapProvider.isImplemented && apiKey.isNotBlank() && session.online && session.trail.markers.isNotEmpty()
+    val hasLocations = groups.isNotEmpty()
+    val useAmap = hasLocations && onlineMapEnabled && mapProvider.isImplemented && apiKey.isNotBlank() && session.online
+    val handleGroupClick: (PhotoPlaceGroup) -> Unit = { group ->
+        if (onOpenGroup != null) {
+            onOpenGroup(group)
+        } else {
+            markerPhotos = group.photos.map { it.id }
+        }
+    }
 
     Column(modifier.fillMaxSize()) {
-        if (canShowMap) {
+        if (hasLocations) {
+            if (!useAmap) {
+                val bannerText = when {
+                    !onlineMapEnabled -> R.string.osm_banner_disabled
+                    !session.online -> R.string.osm_banner_offline
+                    mapProvider == MapProvider.Google -> R.string.osm_banner_google_placeholder
+                    else -> R.string.osm_banner_no_key
+                }
+                MapNoticeStrip(
+                    message = bannerText,
+                    action = R.string.amap_open_settings,
+                    onAction = onOpenSettings,
+                )
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                key(apiKey, mapAttempt) {
-                    AmapTrailView(
-                        apiKey = apiKey.trim(),
+                if (useAmap) {
+                    key(apiKey, mapAttempt) {
+                        AmapTrailView(
+                            apiKey = apiKey.trim(),
+                            groups = groups,
+                            session = session,
+                            onGroupClick = handleGroupClick,
+                            onSegmentClick = { editing = it },
+                            onLoadState = { mapState = it },
+                            focusGroupKey = focusGroupKey,
+                            onFocusConsumed = onFocusConsumed,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                } else {
+                    OsmTrailView(
+                        groups = groups,
                         session = session,
-                        onMarkerClick = { markerPhotos = it },
+                        onlineTilesEnabled = onlineMapEnabled && session.online,
+                        onGroupClick = handleGroupClick,
                         onSegmentClick = { editing = it },
-                        onLoadState = { mapState = it },
+                        focusGroupKey = focusGroupKey,
+                        onFocusConsumed = onFocusConsumed,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
-            when (mapState) {
-                MapLoadState.Loading -> {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text(
-                        stringResource(R.string.amap_loading_map),
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
+            if (useAmap) {
+                when (mapState) {
+                    MapLoadState.Loading -> {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(
+                            stringResource(R.string.amap_loading_map),
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    MapLoadState.Failed -> MapMessage(
+                        R.string.amap_failed_map,
+                        R.string.amap_retry_map,
+                        { mapAttempt++ },
+                        onOpenTimeline,
                     )
+                    MapLoadState.Ready -> Unit
                 }
-                MapLoadState.Failed -> MapMessage(
-                    R.string.amap_failed_map,
-                    R.string.amap_retry_map,
-                    { mapAttempt++ },
-                    onOpenTimeline,
-                )
-                MapLoadState.Ready -> Unit
             }
             MapLegend()
             ExcludedPhotos(session.trail.excludedCount, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -129,35 +172,15 @@ fun TrailMapScreen(
                 onEdit = { editing = it },
                 modifier = Modifier.fillMaxSize(),
                 header = {
-                    when {
-                        session.trail.markers.isEmpty() -> MapMessage(
-                            R.string.amap_empty_points,
-                            onOpenTimeline = onOpenTimeline,
-                        )
-                        !onlineMapEnabled -> MapMessage(
-                            R.string.amap_disabled_map,
-                            R.string.amap_open_settings,
-                            onOpenSettings,
-                            onOpenTimeline,
-                        )
-                        mapProvider == MapProvider.Google -> GoogleTrailPlaceholder(
-                            keyConfigured = apiKey.isNotBlank(),
-                            onOpenSettings = onOpenSettings,
-                            onOpenTimeline = onOpenTimeline,
-                        )
-                        apiKey.isBlank() -> MapMessage(
-                            R.string.amap_no_key_map,
-                            R.string.amap_open_settings,
-                            onOpenSettings,
-                            onOpenTimeline,
-                        )
-                        else -> MapMessage(R.string.amap_offline_map, onOpenTimeline = onOpenTimeline)
-                    }
+                    MapMessage(
+                        R.string.amap_empty_points,
+                        onOpenTimeline = onOpenTimeline,
+                    )
                 },
             )
         }
     }
-    if (listVisible && canShowMap && editing == null) {
+    if (listVisible && hasLocations && editing == null) {
         ModalBottomSheet(
             onDismissRequest = { listVisible = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -398,6 +421,27 @@ private fun ExcludedPhotos(count: Int, modifier: Modifier) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun MapNoticeStrip(message: Int, action: Int, onAction: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                stringResource(message),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onAction) {
+                Text(stringResource(action))
+            }
+        }
     }
 }
 

@@ -38,9 +38,6 @@ data class MapApiKeys(
 
 fun normalizeMapApiKey(raw: String): String = raw.trim()
 
-fun resolveMapApiKey(userKey: String, buildKey: String): String =
-    normalizeMapApiKey(userKey).ifEmpty { normalizeMapApiKey(buildKey) }
-
 fun maskMapApiKey(key: String): String {
     val trimmed = normalizeMapApiKey(key)
     return when {

@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,7 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -49,14 +47,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.map.maskMapApiKey
-import com.lingyuwings.memotrace.map.normalizeMapApiKey
 import com.lingyuwings.memotrace.ui.theme.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,13 +63,11 @@ fun SettingsScreen(
     mapProvider: MapProvider,
     onMapProviderChange: (MapProvider) -> Unit,
     userApiKeys: MapApiKeys,
-    bundledApiKeys: MapApiKeys,
-    onUserApiKeyChange: (MapProvider, String) -> Unit,
+    onOpenApiKeySettings: () -> Unit,
     onOnlineMapEnabledChange: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     var disclosureTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    var editingKeyProvider by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val version = remember(context) { appVersion(context) }
@@ -177,11 +170,10 @@ fun SettingsScreen(
                         }
                     }
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    MapApiKeyRow(
+                    ApiKeyEntryRow(
                         provider = mapProvider,
                         userKey = userApiKeys.forProvider(mapProvider),
-                        hasBundledKey = bundledApiKeys.forProvider(mapProvider).isNotBlank(),
-                        onClick = { editingKeyProvider = mapProvider.name },
+                        onClick = onOpenApiKeySettings,
                     )
                     if (mapProvider == MapProvider.Google) {
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
@@ -261,42 +253,26 @@ fun SettingsScreen(
             },
         )
     }
-
-    val keyDialogProvider = editingKeyProvider?.let(MapProvider::fromName)
-    if (keyDialogProvider != null) {
-        MapApiKeyDialog(
-            provider = keyDialogProvider,
-            currentKey = userApiKeys.forProvider(keyDialogProvider),
-            onSave = { value ->
-                onUserApiKeyChange(keyDialogProvider, value)
-                editingKeyProvider = null
-            },
-            onDismiss = { editingKeyProvider = null },
-        )
-    }
 }
 
 @Composable
-private fun MapApiKeyRow(
+private fun ApiKeyEntryRow(
     provider: MapProvider,
     userKey: String,
-    hasBundledKey: Boolean,
     onClick: () -> Unit,
 ) {
-    val titleRes = when (provider) {
-        MapProvider.Amap -> R.string.settings_map_key_title_amap
-        MapProvider.Google -> R.string.settings_map_key_title_google
-    }
     val masked = maskMapApiKey(userKey)
-    val subtitle = when {
-        masked.isNotEmpty() -> stringResource(R.string.settings_map_key_saved, masked)
-        hasBundledKey -> stringResource(R.string.settings_map_key_bundled)
-        else -> stringResource(R.string.settings_map_key_empty)
-    }
-    val actionLabel = stringResource(
-        if (masked.isNotEmpty() || hasBundledKey) R.string.settings_map_key_action_edit
-        else R.string.settings_map_key_action_fill,
+    val providerName = stringResource(
+        when (provider) {
+            MapProvider.Amap -> R.string.settings_map_provider_amap
+            MapProvider.Google -> R.string.settings_map_provider_google
+        },
     )
+    val subtitle = if (masked.isNotEmpty()) {
+        stringResource(R.string.settings_api_key_entry_configured, providerName, masked)
+    } else {
+        stringResource(R.string.settings_api_key_entry_empty, providerName)
+    }
     Row(
         modifier = Modifier.fillMaxWidth()
             .heightIn(min = 60.dp)
@@ -309,86 +285,19 @@ private fun MapApiKeyRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(stringResource(titleRes), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.settings_api_key_page_title), style = MaterialTheme.typography.bodyLarge)
             Text(
                 text = subtitle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        Text(
-            text = actionLabel,
-            color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.labelLarge,
+        Icon(
+            painterResource(R.drawable.ic_home_chevron),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-}
-
-@Composable
-private fun MapApiKeyDialog(
-    provider: MapProvider,
-    currentKey: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var draft by rememberSaveable(provider.name) { mutableStateOf(currentKey) }
-    var visible by rememberSaveable(provider.name) { mutableStateOf(false) }
-    val titleRes = when (provider) {
-        MapProvider.Amap -> R.string.settings_map_key_title_amap
-        MapProvider.Google -> R.string.settings_map_key_title_google
-    }
-    val hintRes = when (provider) {
-        MapProvider.Amap -> R.string.settings_map_key_dialog_hint_amap
-        MapProvider.Google -> R.string.settings_map_key_dialog_hint_google
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(titleRes)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = stringResource(hintRes),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    label = { Text(stringResource(R.string.settings_map_key_label)) },
-                    singleLine = true,
-                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { visible = !visible }) {
-                        Text(
-                            stringResource(
-                                if (visible) R.string.settings_map_key_hide else R.string.settings_map_key_show,
-                            ),
-                        )
-                    }
-                    if (currentKey.isNotBlank() || draft.isNotBlank()) {
-                        TextButton(onClick = { onSave("") }) {
-                            Text(stringResource(R.string.settings_map_key_clear))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(normalizeMapApiKey(draft)) }) {
-                Text(stringResource(R.string.save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
-    )
 }
 
 @Composable

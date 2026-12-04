@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Folded 3-panel map (left white, middle ice-blue fold, right white) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M25,52 L44,46 L44,77 L25,83 Q24,83 24,82 L24,53 Q24,52 25,52 Z" />
+    <path
+        android:fillColor="#CFE4FF"
+        android:pathData="M44,46 L64,52 L64,83 L44,77 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M64,52 L83,46 Q84,46 84,47 L84,76 Q84,77 83,77 L64,83 Z" />
+
+    <!-- Flat blue route curve across the folded map -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M33,72 C40,70 43,59 54,62 C65,65 67,73 75,65"
+        android:strokeColor="#1B6CE5"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.4" />
+
+    <!-- Route waypoint nodes -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M33,67.4 A4.6,4.6 0,1 0,33 76.6 A4.6,4.6 0,1 0,33 67.4 Z" />
+    <path
+        android:fillColor="#1B6CE5"
+        android:pathData="M33,69.2 A2.8,2.8 0,1 0,33 74.8 A2.8,2.8 0,1 0,33 69.2 Z" />
+
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,57.8 A4.2,4.2 0,1 0,54 66.2 A4.2,4.2 0,1 0,54 57.8 Z" />
+    <path
+        android:fillColor="#1B6CE5"
+        android:pathData="M54,59.4 A2.6,2.6 0,1 0,54 64.6 A2.6,2.6 0,1 0,54 59.4 Z" />
+
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M75,60.4 A4.6,4.6 0,1 0,75 69.6 A4.6,4.6 0,1 0,75 60.4 Z" />
+    <path
+        android:fillColor="#1B6CE5"
+        android:pathData="M75,62.2 A2.8,2.8 0,1 0,75 67.8 A2.8,2.8 0,1 0,75 62.2 Z" />
+
+    <!-- Photo card pin outline (flat blue border separating card from map) -->
+    <path
+        android:fillColor="#1557BD"
+        android:pathData="M38.5,21.5 H69.5 Q74.5,21.5 74.5,26.5 V47.5 Q74.5,52.5 69.5,52.5 H59.6 L54,59.2 L48.4,52.5 H38.5 Q33.5,52.5 33.5,47.5 V26.5 Q33.5,21.5 38.5,21.5 Z" />
+
+    <!-- Crisp white photo card frame & pointer -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M39,23 H69 Q73,23 73,27 V47 Q73,51 69,51 H58.8 L54,57 L49.2,51 H39 Q35,51 35,47 V27 Q35,23 39,23 Z" />
+
+    <!-- Inner photo viewport clipped to rounded corners -->
+    <group>
+        <clip-path android:pathData="M40.5,26.5 H67.5 Q69.5,26.5 69.5,28.5 V44.5 Q69.5,46.5 67.5,46.5 H40.5 Q38.5,46.5 38.5,44.5 V28.5 Q38.5,26.5 40.5,26.5 Z" />
+        <path
+            android:fillColor="#DCEBFF"
+            android:pathData="M38.5,26.5 H69.5 V46.5 H38.5 Z" />
+        <path
+            android:fillColor="#63A4FF"
+            android:pathData="M49,46.5 L59,34.5 L69.5,46.5 Z" />
+        <path
+            android:fillColor="#1B6CE5"
+            android:pathData="M38.5,46.5 L48.5,33 L60.5,46.5 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M62.5,28.9 A2.6,2.6 0,1 0,62.5 34.1 A2.6,2.6 0,1 0,62.5 28.9 Z" />
+    </group>
+</vector>

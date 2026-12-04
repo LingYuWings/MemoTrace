@@ -10,6 +10,7 @@
     <string name="cancel">取消</string>
     <string name="back">返回</string>
     <string name="trip_timeline">时间线</string>
+    <string name="trip_groups">地点组</string>
     <string name="trip_map">地图</string>
     <string name="trip_timeline_empty">还没有照片</string>
     <string name="trip_map_empty">还没有足迹</string>

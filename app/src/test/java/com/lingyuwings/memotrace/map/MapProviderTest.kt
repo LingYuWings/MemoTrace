@@ -70,10 +70,9 @@ class MapProviderTest {
     }
 
     @Test
-    fun resolvesAndMasksUserProvidedApiKeys() {
-        assertEquals("user-key-1234", resolveMapApiKey("  user-key-1234  ", "build-key"))
-        assertEquals("build-key", resolveMapApiKey("   ", " build-key "))
-        assertEquals("", resolveMapApiKey("", ""))
+    fun normalizesAndMasksUserProvidedApiKeys() {
+        assertEquals("user-key-1234", normalizeMapApiKey("  user-key-1234  "))
+        assertEquals("", normalizeMapApiKey("   "))
         assertEquals("", maskMapApiKey("  "))
         assertEquals("••••", maskMapApiKey("123456"))
         assertEquals("••••7890", maskMapApiKey("abcdef7890"))

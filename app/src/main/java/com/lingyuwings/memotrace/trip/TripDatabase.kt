@@ -37,10 +37,11 @@ interface TripDao {
     suspend fun setCaptureTimeZone(tripId: Long, zone: String)
 }
 
-@Database(entities = [Trip::class, TripPhoto::class], version = 2)
+@Database(entities = [Trip::class, TripPhoto::class, PlaceGroupLabel::class], version = 3)
 abstract class TripDatabase : RoomDatabase() {
     abstract fun tripDao(): TripDao
     abstract fun photoDao(): TripPhotoDao
+    abstract fun placeGroupLabelDao(): PlaceGroupLabelDao
 
     companion object {
         private val migration1To2 = object : Migration(1, 2) {
@@ -77,6 +78,28 @@ abstract class TripDatabase : RoomDatabase() {
             }
         }
 
+        private val migration2To3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS trip_place_groups (
+                        tripId INTEGER NOT NULL,
+                        groupKey TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        anchorLatitude REAL NOT NULL,
+                        anchorLongitude REAL NOT NULL,
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_trip_place_groups_tripId_groupKey " +
+                        "ON trip_place_groups(tripId, groupKey)",
+                )
+            }
+        }
+
         @Volatile
         private var instance: TripDatabase? = null
 
@@ -85,7 +108,7 @@ abstract class TripDatabase : RoomDatabase() {
                 context.applicationContext,
                 TripDatabase::class.java,
                 "memotrace.db",
-            ).addMigrations(migration1To2).build().also { instance = it }
+            ).addMigrations(migration1To2, migration2To3).build().also { instance = it }
         }
     }
 }
