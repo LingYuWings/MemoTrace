@@ -62,13 +62,18 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TrailMapScreen(
+internal fun TrailMapScreen(
     photos: List<TripPhoto>,
+    groups: List<PhotoPlaceGroup>,
     onlineMapEnabled: Boolean,
     apiKey: String,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey),
+    mapProvider: MapProvider = MapProvider.Amap,
+    session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey, mapProvider),
+    focusGroupKey: String? = null,
+    onFocusConsumed: () -> Unit = {},
+    onOpenGroup: ((PhotoPlaceGroup) -> Unit)? = null,
     onEditPhoto: ((TripPhoto) -> Unit)? = null,
     onOpenTimeline: (() -> Unit)? = null,
 ) {
@@ -77,40 +82,79 @@ fun TrailMapScreen(
     var listVisible by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<PhotoSegment?>(null) }
     var markerPhotos by remember { mutableStateOf(emptyList<Long>()) }
-    var mapState by remember(onlineMapEnabled, apiKey, session.online) { mutableStateOf(MapLoadState.Loading) }
+    var mapState by remember(mapProvider, onlineMapEnabled, apiKey, session.online) { mutableStateOf(MapLoadState.Loading) }
     var mapAttempt by remember { mutableIntStateOf(0) }
-    val canShowMap = onlineMapEnabled && apiKey.isNotBlank() && session.online && session.trail.markers.isNotEmpty()
+    val hasLocations = groups.isNotEmpty()
+    val useAmap = hasLocations && onlineMapEnabled && mapProvider.isImplemented && apiKey.isNotBlank() && session.online
+    val handleGroupClick: (PhotoPlaceGroup) -> Unit = { group ->
+        if (onOpenGroup != null) {
+            onOpenGroup(group)
+        } else {
+            markerPhotos = group.photos.map { it.id }
+        }
+    }
 
     Column(modifier.fillMaxSize()) {
-        if (canShowMap) {
+        if (hasLocations) {
+            if (!useAmap) {
+                val bannerText = when {
+                    !onlineMapEnabled -> R.string.osm_banner_disabled
+                    !session.online -> R.string.osm_banner_offline
+                    mapProvider == MapProvider.Google -> R.string.osm_banner_google_placeholder
+                    else -> R.string.osm_banner_no_key
+                }
+                MapNoticeStrip(
+                    message = bannerText,
+                    action = R.string.amap_open_settings,
+                    onAction = onOpenSettings,
+                )
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                key(apiKey, mapAttempt) {
-                    AmapTrailView(
-                        apiKey = apiKey.trim(),
+                if (useAmap) {
+                    key(apiKey, mapAttempt) {
+                        AmapTrailView(
+                            apiKey = apiKey.trim(),
+                            groups = groups,
+                            session = session,
+                            onGroupClick = handleGroupClick,
+                            onSegmentClick = { editing = it },
+                            onLoadState = { mapState = it },
+                            focusGroupKey = focusGroupKey,
+                            onFocusConsumed = onFocusConsumed,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                } else {
+                    OsmTrailView(
+                        groups = groups,
                         session = session,
-                        onMarkerClick = { markerPhotos = it },
+                        onlineTilesEnabled = onlineMapEnabled && session.online,
+                        onGroupClick = handleGroupClick,
                         onSegmentClick = { editing = it },
-                        onLoadState = { mapState = it },
+                        focusGroupKey = focusGroupKey,
+                        onFocusConsumed = onFocusConsumed,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
-            when (mapState) {
-                MapLoadState.Loading -> {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text(
-                        stringResource(R.string.amap_loading_map),
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
+            if (useAmap) {
+                when (mapState) {
+                    MapLoadState.Loading -> {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(
+                            stringResource(R.string.amap_loading_map),
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    MapLoadState.Failed -> MapMessage(
+                        R.string.amap_failed_map,
+                        R.string.amap_retry_map,
+                        { mapAttempt++ },
+                        onOpenTimeline,
                     )
+                    MapLoadState.Ready -> Unit
                 }
-                MapLoadState.Failed -> MapMessage(
-                    R.string.amap_failed_map,
-                    R.string.amap_retry_map,
-                    { mapAttempt++ },
-                    onOpenTimeline,
-                )
-                MapLoadState.Ready -> Unit
             }
             MapLegend()
             ExcludedPhotos(session.trail.excludedCount, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -128,30 +172,15 @@ fun TrailMapScreen(
                 onEdit = { editing = it },
                 modifier = Modifier.fillMaxSize(),
                 header = {
-                    when {
-                        session.trail.markers.isEmpty() -> MapMessage(
-                            R.string.amap_empty_points,
-                            onOpenTimeline = onOpenTimeline,
-                        )
-                        !onlineMapEnabled -> MapMessage(
-                            R.string.amap_disabled_map,
-                            R.string.amap_open_settings,
-                            onOpenSettings,
-                            onOpenTimeline,
-                        )
-                        apiKey.isBlank() -> MapMessage(
-                            R.string.amap_no_key_map,
-                            R.string.amap_open_settings,
-                            onOpenSettings,
-                            onOpenTimeline,
-                        )
-                        else -> MapMessage(R.string.amap_offline_map, onOpenTimeline = onOpenTimeline)
-                    }
+                    MapMessage(
+                        R.string.amap_empty_points,
+                        onOpenTimeline = onOpenTimeline,
+                    )
                 },
             )
         }
     }
-    if (listVisible && canShowMap && editing == null) {
+    if (listVisible && hasLocations && editing == null) {
         ModalBottomSheet(
             onDismissRequest = { listVisible = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -193,7 +222,8 @@ fun RouteSegmentsScreen(
     apiKey: String,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey),
+    mapProvider: MapProvider = MapProvider.Amap,
+    session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey, mapProvider),
 ) {
     val photosById = remember(photos) { photos.associateBy { it.id } }
     val numbers = remember(photos) { photos.mapIndexed { index, photo -> photo.id to index + 1 }.toMap() }
@@ -207,6 +237,8 @@ fun RouteSegmentsScreen(
         header = {
             if (!onlineMapEnabled) {
                 MapMessage(R.string.amap_disabled_map, R.string.amap_open_settings, onOpenSettings)
+            } else if (mapProvider == MapProvider.Google) {
+                GoogleTrailPlaceholder(keyConfigured = apiKey.isNotBlank(), onOpenSettings = onOpenSettings)
             } else if (apiKey.isBlank()) {
                 MapMessage(R.string.amap_no_key_map, R.string.amap_open_settings, onOpenSettings)
             }
@@ -246,12 +278,13 @@ private fun SegmentList(
         itemsIndexed(session.trail.segments, key = { _, item -> item.identity }) { index, segment ->
             val mode = session.mode(segment)
             val status = session.status(segment)
+            val errorCode = session.errorCode(segment)
             ListItem(
                 headlineContent = { Text(stringResource(R.string.amap_segment_number, index + 1)) },
                 supportingContent = {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(SegmentLabel(segment, photos, numbers))
-                        Text(segmentDetails(segment, mode, status))
+                        Text(segmentDetails(segment, mode, status, errorCode))
                         if (status == RouteStatus.Planning) LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 },
@@ -276,6 +309,7 @@ private fun SegmentEditor(
 ) {
     val saved = session.mode(segment)
     val status = session.status(segment)
+    val errorCode = session.errorCode(segment)
     var selected by rememberSaveable(segment.identity) { mutableStateOf(saved?.name) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -287,7 +321,7 @@ private fun SegmentEditor(
         ) {
             Text(stringResource(R.string.amap_choose_mode), style = MaterialTheme.typography.headlineSmall)
             Text(SegmentLabel(segment, photos, numbers), style = MaterialTheme.typography.bodyMedium)
-            Text(segmentDetails(segment, saved, status), style = MaterialTheme.typography.bodyMedium)
+            Text(segmentDetails(segment, saved, status, errorCode), style = MaterialTheme.typography.bodyMedium)
             if (status == RouteStatus.Planning) LinearProgressIndicator(Modifier.fillMaxWidth())
             Column(Modifier.selectableGroup()) {
                 RouteMode.entries.forEach { mode ->
@@ -326,7 +360,16 @@ private fun SegmentEditor(
                     }) {
                         Text(stringResource(R.string.amap_clear_mode))
                     }
-                    if (status in listOf(RouteStatus.Saved, RouteStatus.Failed, RouteStatus.NoRoute, RouteStatus.Reference)) {
+                    if (status in listOf(
+                            RouteStatus.Saved,
+                            RouteStatus.Failed,
+                            RouteStatus.NoRoute,
+                            RouteStatus.Reference,
+                            RouteStatus.Authentication,
+                            RouteStatus.QuotaExceeded,
+                            RouteStatus.OverRange,
+                        )
+                    ) {
                         TextButton(onClick = {
                             session.plan(segment)
                             onDismiss()
@@ -341,15 +384,25 @@ private fun SegmentEditor(
 }
 
 @Composable
-private fun segmentDetails(segment: PhotoSegment, mode: RouteMode?, status: RouteStatus?): String {
+private fun segmentDetails(
+    segment: PhotoSegment,
+    mode: RouteMode?,
+    status: RouteStatus?,
+    errorCode: Int? = null,
+): String {
     val distance = if (segment.distanceMeters < 1_000) {
         stringResource(R.string.amap_meters, segment.distanceMeters)
     } else {
         stringResource(R.string.amap_kilometers, segment.distanceMeters / 1_000)
     }
     val statusLabel = status?.label ?: if (segment.isNearby) R.string.amap_unselected_near else R.string.amap_unselected_far
+    val statusText = if (errorCode != null && status != null) {
+        stringResource(R.string.amap_route_with_code, stringResource(statusLabel), errorCode)
+    } else {
+        stringResource(statusLabel)
+    }
     val modeName = mode?.let { stringResource(it.label) }
-    return listOfNotNull(distance, modeName, stringResource(statusLabel)).joinToString(" · ")
+    return listOfNotNull(distance, modeName, statusText).joinToString(" · ")
 }
 
 @Composable
@@ -368,6 +421,27 @@ private fun ExcludedPhotos(count: Int, modifier: Modifier) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun MapNoticeStrip(message: Int, action: Int, onAction: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                stringResource(message),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onAction) {
+                Text(stringResource(action))
+            }
+        }
     }
 }
 

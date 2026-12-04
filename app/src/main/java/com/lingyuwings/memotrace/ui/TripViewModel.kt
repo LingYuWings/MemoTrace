@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lingyuwings.memotrace.photo.PhotoImportResult
 import com.lingyuwings.memotrace.photo.PhotoImporter
+import com.lingyuwings.memotrace.trip.PlaceGroupLabel
 import com.lingyuwings.memotrace.trip.Trip
 import com.lingyuwings.memotrace.trip.TripDatabase
 import com.lingyuwings.memotrace.trip.TripRepository
@@ -70,6 +71,7 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
 
     fun observePhotos(tripId: Long) = database.photoDao().observePhotos(tripId)
     fun observeCover(tripId: Long) = database.photoDao().observeCover(tripId)
+    fun observeGroupLabels(tripId: Long) = database.placeGroupLabelDao().observeLabels(tripId)
 
     fun importPhotos(tripId: Long, uris: List<Uri>) {
         if (uris.isEmpty() || mutableImports.value[tripId] == PhotoImportState.Running) return
@@ -88,6 +90,30 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun setPhotoLocation(tripId: Long, photoId: Long, latitude: Double, longitude: Double) {
         database.photoDao().setPhotoLocation(tripId, photoId, latitude, longitude)
+    }
+
+    suspend fun setPlaceGroupName(
+        tripId: Long,
+        groupKey: String,
+        rawName: String,
+        latitude: Double,
+        longitude: Double,
+    ) {
+        val cleaned = rawName.trim().take(40)
+        val dao = database.placeGroupLabelDao()
+        if (cleaned.isEmpty()) {
+            dao.deleteByKey(tripId, groupKey)
+        } else {
+            dao.upsert(
+                PlaceGroupLabel(
+                    tripId = tripId,
+                    groupKey = groupKey,
+                    name = cleaned,
+                    anchorLatitude = latitude,
+                    anchorLongitude = longitude,
+                ),
+            )
+        }
     }
 }
 

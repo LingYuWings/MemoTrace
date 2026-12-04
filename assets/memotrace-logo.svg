@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 108 108">
+  <!-- Flat blue squircle background -->
+  <rect x="4" y="4" width="100" height="100" rx="24" fill="#1B6CE5"/>
+
+  <!-- Folded 3-panel map -->
+  <path d="M25,52 L44,46 L44,77 L25,83 Q24,83 24,82 L24,53 Q24,52 25,52 Z" fill="#FFFFFF"/>
+  <path d="M44,46 L64,52 L64,83 L44,77 Z" fill="#CFE4FF"/>
+  <path d="M64,52 L83,46 Q84,46 84,47 L84,76 Q84,77 83,77 L64,83 Z" fill="#FFFFFF"/>
+
+  <!-- Route path across map -->
+  <path d="M33,72 C40,70 43,59 54,62 C65,65 67,73 75,65" fill="none" stroke="#1B6CE5" stroke-width="3.4" stroke-linecap="round"/>
+
+  <!-- Route waypoints -->
+  <circle cx="33" cy="72" r="4.6" fill="#FFFFFF"/>
+  <circle cx="33" cy="72" r="2.8" fill="#1B6CE5"/>
+
+  <circle cx="54" cy="62" r="4.2" fill="#FFFFFF"/>
+  <circle cx="54" cy="62" r="2.6" fill="#1B6CE5"/>
+
+  <circle cx="75" cy="65" r="4.6" fill="#FFFFFF"/>
+  <circle cx="75" cy="65" r="2.8" fill="#1B6CE5"/>
+
+  <!-- Photo pin card outline -->
+  <path d="M38.5,21.5 H69.5 Q74.5,21.5 74.5,26.5 V47.5 Q74.5,52.5 69.5,52.5 H59.6 L54,59.2 L48.4,52.5 H38.5 Q33.5,52.5 33.5,47.5 V26.5 Q33.5,21.5 38.5,21.5 Z" fill="#1557BD"/>
+
+  <!-- Photo pin card frame -->
+  <path d="M39,23 H69 Q73,23 73,27 V47 Q73,51 69,51 H58.8 L54,57 L49.2,51 H39 Q35,51 35,47 V27 Q35,23 39,23 Z" fill="#FFFFFF"/>
+
+  <defs>
+    <clipPath id="photo-clip">
+      <rect x="38.5" y="26.5" width="31" height="20" rx="2.5"/>
+    </clipPath>
+  </defs>
+
+  <!-- Photo inner viewport -->
+  <g clip-path="url(#photo-clip)">
+    <rect x="38.5" y="26.5" width="31" height="20" fill="#DCEBFF"/>
+    <path d="M49,46.5 L59,34.5 L69.5,46.5 Z" fill="#63A4FF"/>
+    <path d="M38.5,46.5 L48.5,33 L60.5,46.5 Z" fill="#1B6CE5"/>
+    <circle cx="62.5" cy="31.5" r="2.6" fill="#FFFFFF"/>
+  </g>
+</svg>
