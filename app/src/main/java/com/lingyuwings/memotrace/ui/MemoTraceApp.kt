@@ -33,6 +33,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.lingyuwings.memotrace.BuildConfig
 import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.map.MapApiKeys
+import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.photo.MediaAccess
 import com.lingyuwings.memotrace.photo.PhotoImporter
 import com.lingyuwings.memotrace.photo.TripPhoto
@@ -47,6 +49,10 @@ fun MemoTraceApp(
     onThemeModeChange: (ThemeMode) -> Unit,
     onlineMapEnabled: Boolean,
     onOnlineMapEnabledChange: (Boolean) -> Unit,
+    mapProvider: MapProvider,
+    onMapProviderChange: (MapProvider) -> Unit,
+    userApiKeys: MapApiKeys,
+    onUserApiKeyChange: (MapProvider, String) -> Unit,
     model: TripViewModel = viewModel(),
 ) {
     val controller = rememberNavController()
@@ -164,6 +170,8 @@ fun MemoTraceApp(
                 photos = photos,
                 importState = imports[id],
                 onlineMapEnabled = onlineMapEnabled,
+                mapProvider = mapProvider,
+                userApiKeys = userApiKeys,
                 onOpenSettings = openSettings,
                 onAddPhotos = { addPhotos(id) },
                 onOpenFiles = { openPhotoFiles(id) },
@@ -196,7 +204,14 @@ fun MemoTraceApp(
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange,
                 onlineMapEnabled = onlineMapEnabled,
-                mapKeyConfigured = BuildConfig.AMAP_ANDROID_KEY.isNotBlank(),
+                mapProvider = mapProvider,
+                onMapProviderChange = onMapProviderChange,
+                userApiKeys = userApiKeys,
+                bundledApiKeys = MapApiKeys(
+                    amap = BuildConfig.AMAP_ANDROID_KEY,
+                    google = BuildConfig.GOOGLE_MAPS_KEY,
+                ),
+                onUserApiKeyChange = onUserApiKeyChange,
                 onOnlineMapEnabledChange = onOnlineMapEnabledChange,
                 onBack = { controller.popBackStack() },
             )

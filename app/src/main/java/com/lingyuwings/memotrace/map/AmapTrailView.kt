@@ -108,7 +108,7 @@ private class AmapTrailController(
     private var cameraFitted = false
     private var dark: Boolean? = null
     private var markers = emptyMap<Wgs84, List<Long>>()
-    private var segments = emptyMap<PhotoSegment, List<List<LatLng>>?>()
+    private var segments = emptyMap<PhotoSegment, List<List<RoutePoint>>?>()
     private var mapCoordinates = emptyMap<Wgs84, LatLng>()
     private val markerIds = mutableMapOf<String, List<Long>>()
     private val polylineIds = mutableMapOf<String, PhotoSegment>()
@@ -150,7 +150,7 @@ private class AmapTrailController(
 
     fun draw(
         newMarkers: Map<Wgs84, List<Long>>,
-        newSegments: Map<PhotoSegment, List<List<LatLng>>?>,
+        newSegments: Map<PhotoSegment, List<List<RoutePoint>>?>,
         useDarkMap: Boolean,
     ) {
         val map = map ?: return
@@ -175,7 +175,9 @@ private class AmapTrailController(
                     segment.isNearby -> TrailLineStyle.Nearby
                     else -> TrailLineStyle.Distant
                 }
-                val lines = geometry ?: listOf(
+                val lines = geometry?.map { segmentLine ->
+                    segmentLine.map { LatLng(it.latitude, it.longitude) }
+                } ?: listOf(
                     listOfNotNull(mapCoordinates[segment.from], mapCoordinates[segment.to]),
                 )
                 for (line in lines) {

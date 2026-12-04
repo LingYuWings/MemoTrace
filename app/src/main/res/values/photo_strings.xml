@@ -8,6 +8,13 @@
     <string name="photo_date_unknown">时间未知</string>
     <string name="photo_zone_unknown">时区未知</string>
     <string name="photo_coordinates">%1$.5f, %2$.5f</string>
+    <string name="photo_day_count">%d 张</string>
+    <string name="photo_location_badge_missing">缺地点</string>
+    <string name="photo_location_unknown">未读取到位置</string>
+    <string name="photo_tile_description_located">照片，%1$s，已有地点</string>
+    <string name="photo_tile_description_unlocated">照片，%1$s，未读取到位置</string>
+    <string name="photo_detail_open">查看照片详情</string>
+    <string name="photo_detail_close">关闭</string>
     <string name="photo_location_missing">补填地点</string>
     <string name="photo_edit_location">编辑地点</string>
     <string name="photo_latitude">纬度</string>

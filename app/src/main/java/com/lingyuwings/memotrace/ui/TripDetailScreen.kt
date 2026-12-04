@@ -38,9 +38,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.BuildConfig
 import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.map.MapApiKeys
+import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.map.RouteSegmentsScreen
 import com.lingyuwings.memotrace.map.TrailMapScreen
 import com.lingyuwings.memotrace.map.rememberTrailRouteSession
+import com.lingyuwings.memotrace.map.resolveMapApiKey
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.trip.Trip
 import com.lingyuwings.memotrace.ui.theme.standardFastEffects
@@ -53,6 +56,8 @@ internal fun TripDetailScreen(
     photos: List<TripPhoto>,
     importState: PhotoImportState?,
     onlineMapEnabled: Boolean,
+    mapProvider: MapProvider,
+    userApiKeys: MapApiKeys,
     onOpenSettings: () -> Unit,
     onAddPhotos: () -> Unit,
     onOpenFiles: () -> Unit,
@@ -63,8 +68,11 @@ internal fun TripDetailScreen(
     var page by rememberSaveable(tripId) { mutableStateOf(TripPage.Timeline) }
     var showSegments by rememberSaveable(tripId) { mutableStateOf(false) }
     var editingPhotoId by rememberSaveable(tripId) { mutableStateOf<Long?>(null) }
-    val apiKey = BuildConfig.AMAP_ANDROID_KEY
-    val session = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey, tripId = tripId)
+    val apiKey = when (mapProvider) {
+        MapProvider.Amap -> resolveMapApiKey(userApiKeys.amap, BuildConfig.AMAP_ANDROID_KEY)
+        MapProvider.Google -> resolveMapApiKey(userApiKeys.google, BuildConfig.GOOGLE_MAPS_KEY)
+    }
+    val session = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey, mapProvider, tripId = tripId)
     val importing = importState == PhotoImportState.Running
 
     Scaffold(
@@ -137,6 +145,7 @@ internal fun TripDetailScreen(
                                 apiKey = apiKey,
                                 onOpenSettings = onOpenSettings,
                                 modifier = Modifier.fillMaxSize(),
+                                mapProvider = mapProvider,
                                 session = session,
                                 onEditPhoto = { editingPhotoId = it.id },
                                 onOpenTimeline = { page = TripPage.Timeline },
@@ -159,6 +168,7 @@ internal fun TripDetailScreen(
                     onOpenSettings()
                 },
                 modifier = Modifier.fillMaxHeight(0.72f),
+                mapProvider = mapProvider,
                 session = session,
             )
         }

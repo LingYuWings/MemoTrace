@@ -68,7 +68,8 @@ fun TrailMapScreen(
     apiKey: String,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey),
+    mapProvider: MapProvider = MapProvider.Amap,
+    session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey, mapProvider),
     onEditPhoto: ((TripPhoto) -> Unit)? = null,
     onOpenTimeline: (() -> Unit)? = null,
 ) {
@@ -77,9 +78,9 @@ fun TrailMapScreen(
     var listVisible by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<PhotoSegment?>(null) }
     var markerPhotos by remember { mutableStateOf(emptyList<Long>()) }
-    var mapState by remember(onlineMapEnabled, apiKey, session.online) { mutableStateOf(MapLoadState.Loading) }
+    var mapState by remember(mapProvider, onlineMapEnabled, apiKey, session.online) { mutableStateOf(MapLoadState.Loading) }
     var mapAttempt by remember { mutableIntStateOf(0) }
-    val canShowMap = onlineMapEnabled && apiKey.isNotBlank() && session.online && session.trail.markers.isNotEmpty()
+    val canShowMap = onlineMapEnabled && mapProvider.isImplemented && apiKey.isNotBlank() && session.online && session.trail.markers.isNotEmpty()
 
     Column(modifier.fillMaxSize()) {
         if (canShowMap) {
@@ -139,6 +140,11 @@ fun TrailMapScreen(
                             onOpenSettings,
                             onOpenTimeline,
                         )
+                        mapProvider == MapProvider.Google -> GoogleTrailPlaceholder(
+                            keyConfigured = apiKey.isNotBlank(),
+                            onOpenSettings = onOpenSettings,
+                            onOpenTimeline = onOpenTimeline,
+                        )
                         apiKey.isBlank() -> MapMessage(
                             R.string.amap_no_key_map,
                             R.string.amap_open_settings,
@@ -193,7 +199,8 @@ fun RouteSegmentsScreen(
     apiKey: String,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey),
+    mapProvider: MapProvider = MapProvider.Amap,
+    session: TrailRouteSession = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey, mapProvider),
 ) {
     val photosById = remember(photos) { photos.associateBy { it.id } }
     val numbers = remember(photos) { photos.mapIndexed { index, photo -> photo.id to index + 1 }.toMap() }
@@ -207,6 +214,8 @@ fun RouteSegmentsScreen(
         header = {
             if (!onlineMapEnabled) {
                 MapMessage(R.string.amap_disabled_map, R.string.amap_open_settings, onOpenSettings)
+            } else if (mapProvider == MapProvider.Google) {
+                GoogleTrailPlaceholder(keyConfigured = apiKey.isNotBlank(), onOpenSettings = onOpenSettings)
             } else if (apiKey.isBlank()) {
                 MapMessage(R.string.amap_no_key_map, R.string.amap_open_settings, onOpenSettings)
             }
@@ -246,12 +255,13 @@ private fun SegmentList(
         itemsIndexed(session.trail.segments, key = { _, item -> item.identity }) { index, segment ->
             val mode = session.mode(segment)
             val status = session.status(segment)
+            val errorCode = session.errorCode(segment)
             ListItem(
                 headlineContent = { Text(stringResource(R.string.amap_segment_number, index + 1)) },
                 supportingContent = {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(SegmentLabel(segment, photos, numbers))
-                        Text(segmentDetails(segment, mode, status))
+                        Text(segmentDetails(segment, mode, status, errorCode))
                         if (status == RouteStatus.Planning) LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 },
@@ -276,6 +286,7 @@ private fun SegmentEditor(
 ) {
     val saved = session.mode(segment)
     val status = session.status(segment)
+    val errorCode = session.errorCode(segment)
     var selected by rememberSaveable(segment.identity) { mutableStateOf(saved?.name) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -287,7 +298,7 @@ private fun SegmentEditor(
         ) {
             Text(stringResource(R.string.amap_choose_mode), style = MaterialTheme.typography.headlineSmall)
             Text(SegmentLabel(segment, photos, numbers), style = MaterialTheme.typography.bodyMedium)
-            Text(segmentDetails(segment, saved, status), style = MaterialTheme.typography.bodyMedium)
+            Text(segmentDetails(segment, saved, status, errorCode), style = MaterialTheme.typography.bodyMedium)
             if (status == RouteStatus.Planning) LinearProgressIndicator(Modifier.fillMaxWidth())
             Column(Modifier.selectableGroup()) {
                 RouteMode.entries.forEach { mode ->
@@ -326,7 +337,16 @@ private fun SegmentEditor(
                     }) {
                         Text(stringResource(R.string.amap_clear_mode))
                     }
-                    if (status in listOf(RouteStatus.Saved, RouteStatus.Failed, RouteStatus.NoRoute, RouteStatus.Reference)) {
+                    if (status in listOf(
+                            RouteStatus.Saved,
+                            RouteStatus.Failed,
+                            RouteStatus.NoRoute,
+                            RouteStatus.Reference,
+                            RouteStatus.Authentication,
+                            RouteStatus.QuotaExceeded,
+                            RouteStatus.OverRange,
+                        )
+                    ) {
                         TextButton(onClick = {
                             session.plan(segment)
                             onDismiss()
@@ -341,15 +361,25 @@ private fun SegmentEditor(
 }
 
 @Composable
-private fun segmentDetails(segment: PhotoSegment, mode: RouteMode?, status: RouteStatus?): String {
+private fun segmentDetails(
+    segment: PhotoSegment,
+    mode: RouteMode?,
+    status: RouteStatus?,
+    errorCode: Int? = null,
+): String {
     val distance = if (segment.distanceMeters < 1_000) {
         stringResource(R.string.amap_meters, segment.distanceMeters)
     } else {
         stringResource(R.string.amap_kilometers, segment.distanceMeters / 1_000)
     }
     val statusLabel = status?.label ?: if (segment.isNearby) R.string.amap_unselected_near else R.string.amap_unselected_far
+    val statusText = if (errorCode != null && status != null) {
+        stringResource(R.string.amap_route_with_code, stringResource(statusLabel), errorCode)
+    } else {
+        stringResource(statusLabel)
+    }
     val modeName = mode?.let { stringResource(it.label) }
-    return listOfNotNull(distance, modeName, stringResource(statusLabel)).joinToString(" · ")
+    return listOfNotNull(distance, modeName, statusText).joinToString(" · ")
 }
 
 @Composable

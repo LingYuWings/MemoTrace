@@ -18,6 +18,12 @@ val amapAndroidKey = providers.environmentVariable("AMAP_ANDROID_KEY").orNull
 require(amapAndroidKey.matches(Regex("[A-Za-z0-9_-]*"))) {
     "AMAP_ANDROID_KEY contains unexpected characters"
 }
+val googleMapsKey = providers.environmentVariable("GOOGLE_MAPS_KEY").orNull
+    ?.takeIf(String::isNotBlank)
+    ?: localProperties.getProperty("google.mapsKey", "").trim()
+require(googleMapsKey.matches(Regex("[A-Za-z0-9_-]*"))) {
+    "GOOGLE_MAPS_KEY contains unexpected characters"
+}
 
 android {
     namespace = "com.lingyuwings.memotrace"
@@ -29,7 +35,9 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "0.2.0"
+        manifestPlaceholders["amapAndroidKey"] = amapAndroidKey
         buildConfigField("String", "AMAP_ANDROID_KEY", "\"$amapAndroidKey\"")
+        buildConfigField("String", "GOOGLE_MAPS_KEY", "\"$googleMapsKey\"")
     }
 
     buildFeatures {

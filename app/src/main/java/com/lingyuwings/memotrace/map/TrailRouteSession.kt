@@ -16,8 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import com.amap.api.maps.model.LatLng
-import com.amap.api.services.core.AMapException
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.photo.TripPhoto
 import java.security.MessageDigest
@@ -41,11 +39,14 @@ internal enum class RouteStatus(val label: Int) {
     Reference(R.string.amap_route_reference),
     Saved(R.string.amap_route_saved),
     NoRoute(R.string.amap_route_no_result),
+    OverRange(R.string.amap_route_over_range),
+    QuotaExceeded(R.string.amap_route_quota),
     Failed(R.string.amap_route_failed),
     Offline(R.string.amap_route_offline),
     Disabled(R.string.amap_route_disabled),
     NoKey(R.string.amap_route_no_key),
     Authentication(R.string.amap_route_authentication),
+    ProviderUnavailable(R.string.google_route_placeholder),
 }
 
 @Composable
@@ -53,6 +54,7 @@ fun rememberTrailRouteSession(
     photos: List<TripPhoto>,
     onlineMapEnabled: Boolean,
     apiKey: String,
+    mapProvider: MapProvider = MapProvider.Amap,
     tripId: Long? = photos.firstOrNull()?.tripId,
 ): TrailRouteSession {
     val application = LocalContext.current.applicationContext
@@ -64,7 +66,7 @@ fun rememberTrailRouteSession(
     DisposableEffect(session) {
         onDispose { session.close() }
     }
-    SideEffect { session.update(trail, onlineMapEnabled, apiKey.trim()) }
+    SideEffect { session.update(trail, mapProvider, onlineMapEnabled, apiKey.trim()) }
     return session
 }
 
@@ -85,12 +87,14 @@ class TrailRouteSession internal constructor(
 ) {
     private val modes = mutableStateMapOf<PhotoSegment, RouteMode>()
     private val statuses = mutableStateMapOf<PhotoSegment, RouteStatus>()
-    private val geometry = mutableStateMapOf<PhotoSegment, List<List<LatLng>>>()
+    private val errorCodes = mutableStateMapOf<PhotoSegment, Int>()
+    private val geometry = mutableStateMapOf<PhotoSegment, List<List<RoutePoint>>>()
     private val requests = mutableMapOf<PhotoSegment, Job>()
     private val preferences = context.getSharedPreferences(ModePreferences, Context.MODE_PRIVATE)
     private val prefix = tripId?.let { "$it/" }
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private var callbackRegistered = false
+    private var provider by mutableStateOf(MapProvider.Amap)
     private var enabled by mutableStateOf(false)
     private var key by mutableStateOf("")
     private var trailLoaded = false
@@ -115,18 +119,24 @@ class TrailRouteSession internal constructor(
         return blockedReason() ?: statuses[segment] ?: RouteStatus.Saved
     }
 
-    internal fun geometry(segment: PhotoSegment): List<List<LatLng>>? = geometry[segment]
+    internal fun errorCode(segment: PhotoSegment): Int? =
+        if (blockedReason() == null && !geometry.containsKey(segment)) errorCodes[segment] else null
 
-    internal fun update(trail: PhotoTrail, enabled: Boolean, key: String) {
-        if (this.enabled != enabled || this.key != key) {
+    internal fun geometry(segment: PhotoSegment): List<List<RoutePoint>>? = geometry[segment]
+
+    internal fun update(trail: PhotoTrail, provider: MapProvider, enabled: Boolean, key: String) {
+        if (this.provider != provider || this.enabled != enabled || this.key != key) {
             requests.values.forEach { it.cancel() }
             requests.clear()
             geometry.clear()
             statuses.clear()
+            errorCodes.clear()
         }
+        this.provider = provider
         this.enabled = enabled
         this.key = key
-        if (enabled && key.isNotEmpty() && !callbackRegistered && connectivity != null) {
+        val needsNetwork = enabled && provider.isImplemented && key.isNotEmpty()
+        if (needsNetwork && !callbackRegistered && connectivity != null) {
             try {
                 connectivity.registerDefaultNetworkCallback(connectivityCallback, Handler(Looper.getMainLooper()))
                 callbackRegistered = true
@@ -134,7 +144,7 @@ class TrailRouteSession internal constructor(
                 // The network is also checked at the point of request.
             }
             refreshNetwork()
-        } else if ((!enabled || key.isEmpty()) && callbackRegistered) {
+        } else if (!needsNetwork && callbackRegistered) {
             unregisterNetworkCallback()
         }
 
@@ -142,11 +152,12 @@ class TrailRouteSession internal constructor(
         trailLoaded = true
         this.trail = trail
         val segments = trail.segments.toSet()
-        for (segment in (requests.keys + geometry.keys + modes.keys + statuses.keys) - segments) {
+        for (segment in (requests.keys + geometry.keys + modes.keys + statuses.keys + errorCodes.keys) - segments) {
             requests.remove(segment)?.cancel()
             geometry.remove(segment)
             modes.remove(segment)
             statuses.remove(segment)
+            errorCodes.remove(segment)
         }
         if (prefix != null) {
             val segmentKeys = trail.segments.associateWith(::preferenceKey)
@@ -173,6 +184,7 @@ class TrailRouteSession internal constructor(
         requests.remove(segment)?.cancel()
         geometry.remove(segment)
         statuses.remove(segment)
+        errorCodes.remove(segment)
         if (mode == null) {
             modes.remove(segment)
         } else {
@@ -187,47 +199,55 @@ class TrailRouteSession internal constructor(
         if (segment !in trail.segments || blockedReason() != null) return
         requests.remove(segment)?.cancel()
         geometry.remove(segment)
+        errorCodes.remove(segment)
         statuses[segment] = RouteStatus.Planning
+        val requestProvider = provider
         val requestKey = key
         val request = scope.launch(start = CoroutineStart.LAZY) {
-            var reference: List<List<LatLng>>? = null
-            val status = try {
-                val lines = withTimeoutOrNull(25_000) { planAmapRoute(context, requestKey, segment, mode) }
-                when {
-                    lines == null -> RouteStatus.Failed
-                    lines.isEmpty() -> RouteStatus.NoRoute
-                    else -> {
-                        reference = lines
-                        RouteStatus.Reference
-                    }
-                }
+            val result = try {
+                withTimeoutOrNull(25_000) {
+                    routePlannerFor(requestProvider).plan(context, requestKey, segment, mode)
+                } ?: RoutePlanResult.Failed()
             } catch (canceled: CancellationException) {
                 throw canceled
-            } catch (error: AMapException) {
-                when (error.errorCode) {
-                    AMapException.CODE_AMAP_SIGNATURE_ERROR,
-                    AMapException.CODE_AMAP_INVALID_USER_KEY,
-                    AMapException.CODE_AMAP_USERKEY_PLAT_NOMATCH,
-                    AMapException.CODE_AMAP_INSUFFICIENT_PRIVILEGES,
-                    AMapException.CODE_AMAP_USER_KEY_RECYCLED,
-                    -> RouteStatus.Authentication
-
-                    AMapException.CODE_AMAP_ROUTE_OUT_OF_SERVICE,
-                    AMapException.CODE_AMAP_ROUTE_NO_ROADS_NEARBY,
-                    AMapException.CODE_AMAP_ROUTE_FAIL,
-                    -> RouteStatus.NoRoute
-
-                    else -> RouteStatus.Failed
-                }
             } catch (_: Exception) {
-                RouteStatus.Failed
+                RoutePlanResult.Failed()
             } catch (_: LinkageError) {
-                RouteStatus.Failed
+                RoutePlanResult.Failed()
             }
             ensureActive()
             if (requests[segment] != coroutineContext[Job]) return@launch
-            reference?.let { geometry[segment] = it }
-            statuses[segment] = status
+            when (result) {
+                is RoutePlanResult.Success -> {
+                    geometry[segment] = result.lines
+                    statuses[segment] = RouteStatus.Reference
+                    errorCodes.remove(segment)
+                }
+                is RoutePlanResult.NoRoute -> {
+                    statuses[segment] = RouteStatus.NoRoute
+                    setErrorCode(segment, result.errorCode)
+                }
+                is RoutePlanResult.Authentication -> {
+                    statuses[segment] = RouteStatus.Authentication
+                    setErrorCode(segment, result.errorCode)
+                }
+                is RoutePlanResult.QuotaExceeded -> {
+                    statuses[segment] = RouteStatus.QuotaExceeded
+                    setErrorCode(segment, result.errorCode)
+                }
+                is RoutePlanResult.OverRange -> {
+                    statuses[segment] = RouteStatus.OverRange
+                    setErrorCode(segment, result.errorCode)
+                }
+                RoutePlanResult.ProviderUnavailable -> {
+                    statuses[segment] = RouteStatus.ProviderUnavailable
+                    errorCodes.remove(segment)
+                }
+                is RoutePlanResult.Failed -> {
+                    statuses[segment] = RouteStatus.Failed
+                    setErrorCode(segment, result.errorCode)
+                }
+            }
             requests.remove(segment)
         }
         requests[segment] = request
@@ -240,8 +260,13 @@ class TrailRouteSession internal constructor(
         unregisterNetworkCallback()
     }
 
+    private fun setErrorCode(segment: PhotoSegment, code: Int?) {
+        if (code != null) errorCodes[segment] = code else errorCodes.remove(segment)
+    }
+
     private fun blockedReason(): RouteStatus? = when {
         !enabled -> RouteStatus.Disabled
+        !provider.isImplemented -> RouteStatus.ProviderUnavailable
         key.isEmpty() -> RouteStatus.NoKey
         !online -> RouteStatus.Offline
         else -> null
@@ -253,6 +278,7 @@ class TrailRouteSession internal constructor(
             requests.forEach { (segment, request) ->
                 request.cancel()
                 statuses[segment] = RouteStatus.Saved
+                errorCodes.remove(segment)
             }
             requests.clear()
         }
