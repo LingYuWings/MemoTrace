@@ -18,10 +18,11 @@ class MapProviderTest {
         assertTrue(MapProvider.Amap.isImplemented)
         assertFalse(MapProvider.Esri.isImplemented)
         assertFalse(MapProvider.OpenStreetMap.isImplemented)
-        assertFalse(MapProvider.Google.isImplemented)
+        assertTrue(MapProvider.Google.isImplemented)
         assertFalse(MapProvider.Esri.requiresApiKey)
         assertFalse(MapProvider.OpenStreetMap.requiresApiKey)
         assertTrue(MapProvider.Amap.requiresApiKey)
+        assertTrue(MapProvider.Google.requiresApiKey)
     }
 
     @Test

@@ -36,9 +36,9 @@ enum class MapProvider {
     Google,
     ;
 
-    /** True when the provider supports native SDK map + route planning with a user API key. */
+    /** True when the provider supports online maps + route planning with a user API key. */
     val isImplemented: Boolean
-        get() = this == Amap
+        get() = this == Amap || this == Google
 
     val requiresApiKey: Boolean
         get() = this == Amap || this == Google
@@ -100,6 +100,7 @@ internal data class RouteOption(
     val distanceMeters: Int = 0,
     val durationSeconds: Int = 0,
     val costYuan: Float? = null,
+    val fareText: String? = null,
     val summary: String = "",
     val steps: List<String> = emptyList(),
 )
@@ -126,7 +127,30 @@ internal interface TrailRoutePlanner {
     ): RoutePlanResult
 }
 
+internal object UnavailableRoutePlanner : TrailRoutePlanner {
+    override suspend fun plan(
+        context: Context,
+        key: String,
+        segment: PhotoSegment,
+        mode: RouteMode,
+    ): RoutePlanResult = RoutePlanResult.ProviderUnavailable
+}
+
 internal fun routePlannerFor(provider: MapProvider): TrailRoutePlanner = when (provider) {
     MapProvider.Amap -> AmapRoutePlanner
-    MapProvider.Esri, MapProvider.OpenStreetMap, MapProvider.Google -> GoogleRoutePlanner
+    MapProvider.Google -> GoogleRoutePlanner
+    MapProvider.Esri, MapProvider.OpenStreetMap -> UnavailableRoutePlanner
+}
+
+internal suspend fun queryProviderRoutes(
+    context: Context,
+    provider: MapProvider,
+    key: String,
+    fromWgs84: Wgs84,
+    toWgs84: Wgs84,
+    mode: RouteMode,
+): RoutePlanResult = when (provider) {
+    MapProvider.Amap -> queryAmapRoutes(context, key, fromWgs84, toWgs84, mode)
+    MapProvider.Google -> queryGoogleRoutes(key, fromWgs84, toWgs84, mode)
+    MapProvider.Esri, MapProvider.OpenStreetMap -> RoutePlanResult.ProviderUnavailable
 }

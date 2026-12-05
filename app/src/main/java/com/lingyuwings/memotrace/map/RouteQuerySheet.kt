@@ -61,7 +61,7 @@ internal fun RouteQuerySheetContent(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val canQuery = onlineMapEnabled && mapProvider == MapProvider.Amap && apiKey.isNotBlank() && session.online
+    val canQuery = onlineMapEnabled && mapProvider.isImplemented && apiKey.isNotBlank() && session.online
     var fromKey by rememberSaveable(groups.map { it.key }) { mutableStateOf(groups.firstOrNull()?.key) }
     var toKey by rememberSaveable(groups.map { it.key }) { mutableStateOf(groups.getOrNull(1)?.key ?: groups.firstOrNull()?.key) }
     var modeName by rememberSaveable { mutableStateOf(RouteMode.Transit.name) }
@@ -81,7 +81,7 @@ internal fun RouteQuerySheetContent(
         session.trail.segments.firstOrNull { it.fromId in fromIds && it.toId in toIds }
     }
 
-    LaunchedEffect(canQuery, fromGroup?.key, toGroup?.key, mode, apiKey, queryNonce) {
+    LaunchedEffect(canQuery, mapProvider, fromGroup?.key, toGroup?.key, mode, apiKey, queryNonce) {
         if (!canQuery || fromGroup == null || toGroup == null || fromGroup.key == toGroup.key) {
             loading = false
             result = null
@@ -91,7 +91,7 @@ internal fun RouteQuerySheetContent(
         result = null
         selectedPlanIndex = 0
         val planned = withTimeoutOrNull(25_000) {
-            queryAmapRoutes(context, apiKey.trim(), fromGroup.center, toGroup.center, mode)
+            queryProviderRoutes(context, mapProvider, apiKey.trim(), fromGroup.center, toGroup.center, mode)
         } ?: RoutePlanResult.Failed()
         result = planned
         loading = false
@@ -119,7 +119,7 @@ internal fun RouteQuerySheetContent(
                     val reason = when {
                         !onlineMapEnabled -> R.string.route_query_need_online
                         mapProvider.freeTileSource != null -> R.string.route_query_need_amap_for_free_map
-                        mapProvider == MapProvider.Google -> R.string.route_query_need_amap_provider
+                        !mapProvider.isImplemented -> R.string.route_query_need_amap_provider
                         apiKey.isBlank() -> R.string.route_query_need_key
                         else -> R.string.amap_route_offline
                     }
@@ -358,7 +358,8 @@ private fun RouteOptionCard(
                 if (total > 1) add(stringResource(R.string.route_query_plan_index, index + 1))
                 if (option.durationSeconds > 0) add(formatRouteDuration(option.durationSeconds))
                 if (option.distanceMeters > 0) add(formatRouteDistance(option.distanceMeters))
-                option.costYuan?.let { add(stringResource(R.string.route_query_cost, it)) }
+                val fare = option.fareText ?: option.costYuan?.let { stringResource(R.string.route_query_cost, it) }
+                if (!fare.isNullOrBlank()) add(fare)
             }
             Text(
                 text = headlineParts.joinToString(" · ").ifEmpty { stringResource(mode.label) },

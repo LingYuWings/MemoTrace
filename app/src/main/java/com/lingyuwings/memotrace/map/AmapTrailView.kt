@@ -1,6 +1,9 @@
 package com.lingyuwings.memotrace.map
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -21,13 +24,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.TextureMapView
+import com.amap.api.maps.model.BitmapDescriptor
 import com.amap.api.maps.model.BitmapDescriptorFactory
 import com.amap.api.maps.model.CameraPosition
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.LatLngBounds
+import com.amap.api.maps.model.Marker
 import com.amap.api.maps.model.MarkerOptions
+import com.amap.api.maps.model.Polyline
 import com.amap.api.maps.model.PolylineOptions
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 internal enum class MapLoadState { Loading, Ready, Failed }
@@ -49,6 +56,7 @@ internal fun AmapTrailView(
     onLoadState: (MapLoadState) -> Unit,
     modifier: Modifier = Modifier,
     previewLines: List<List<RoutePoint>>? = null,
+    playbackFrame: TrailPlaybackFrame? = null,
     focusGroupKey: String? = null,
     onFocusConsumed: () -> Unit = {},
 ) {
@@ -72,7 +80,10 @@ internal fun AmapTrailView(
     AndroidView(
         factory = { view.create() },
         modifier = modifier,
-        update = { view.draw(groups, segments, previewLines, dark) },
+        update = {
+            view.draw(groups, segments, previewLines, dark)
+            view.updatePlayback(playbackFrame)
+        },
     )
     LaunchedEffect(focusGroupKey, groups, state) {
         if (focusGroupKey != null && state == MapLoadState.Ready) {
@@ -127,6 +138,15 @@ private class AmapTrailController(
     private val clusterByMarkerId = mutableMapOf<String, MapGroupCluster>()
     private val polylineIds = mutableMapOf<String, PhotoSegment>()
 
+    // Dedicated in-place playback overlays so 60fps animation never flickers markers.
+    private val playbackCompletedPolylines = mutableListOf<Polyline>()
+    private var playbackActivePolyline: Polyline? = null
+    private var playbackHeadMarker: Marker? = null
+    private var playbackHeadIcon: BitmapDescriptor? = null
+    private var playbackActive = false
+    private var lastPlaybackLegIndex = -1
+    private var lastPlaybackFinished = false
+
     fun create(): View {
         val container = FrameLayout(context)
         try {
@@ -140,6 +160,7 @@ private class AmapTrailController(
             controller.uiSettings.isTiltGesturesEnabled = false
             controller.uiSettings.isRotateGesturesEnabled = false
             controller.setOnMarkerClickListener { marker ->
+                if (marker.id == playbackHeadMarker?.id) return@setOnMarkerClickListener true
                 val cluster = clusterByMarkerId[marker.id] ?: return@setOnMarkerClickListener true
                 val single = cluster.singleGroup
                 if (single != null) {
@@ -158,7 +179,7 @@ private class AmapTrailController(
                 override fun onCameraChangeFinish(position: CameraPosition?) {
                     val zoom = position?.zoom?.toDouble() ?: return
                     currentZoom = zoom
-                    if (lastClusteredZoom.isNaN() || abs(zoom - lastClusteredZoom) >= 0.35) {
+                    if (!playbackActive && (lastClusteredZoom.isNaN() || abs(zoom - lastClusteredZoom) >= 0.35)) {
                         redrawOverlays()
                     }
                 }
@@ -219,6 +240,128 @@ private class AmapTrailController(
         }
     }
 
+    fun updatePlayback(frame: TrailPlaybackFrame?) {
+        val map = map ?: return
+        if (!loaded) return
+        if (frame == null) {
+            if (playbackActive) {
+                clearPlaybackOverlays()
+                playbackActive = false
+                lastPlaybackLegIndex = -1
+                lastPlaybackFinished = false
+            }
+            return
+        }
+        playbackActive = true
+        // Convert WGS84 coordinates to GCJ-02 only if they aren't already AMap planned coordinates.
+        // Note: TrailMapScreen passes playback legs in the active map's coordinate system.
+        val completed = frame.completedLines
+        while (playbackCompletedPolylines.size > completed.size) {
+            playbackCompletedPolylines.removeAt(playbackCompletedPolylines.lastIndex).remove()
+        }
+        for (i in playbackCompletedPolylines.size until completed.size) {
+            val coords = completed[i].map { LatLng(it.latitude, it.longitude) }
+            if (coords.size >= 2) {
+                val poly = map.addPolyline(
+                    PolylineOptions().addAll(coords)
+                        .color(TrailLineStyle.Preview.argb)
+                        .width(7.5f * density)
+                        .zIndex(4f)
+                        .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                        .lineCapType(PolylineOptions.LineCapType.LineCapRound),
+                )
+                if (poly != null) playbackCompletedPolylines.add(poly)
+            }
+        }
+
+        val activeCoords = frame.activeLine.map { LatLng(it.latitude, it.longitude) }
+        if (activeCoords.size >= 2) {
+            val existing = playbackActivePolyline
+            if (existing != null) {
+                existing.points = activeCoords
+            } else {
+                playbackActivePolyline = map.addPolyline(
+                    PolylineOptions().addAll(activeCoords)
+                        .color(TrailLineStyle.Preview.argb)
+                        .width(8f * density)
+                        .zIndex(5f)
+                        .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                        .lineCapType(PolylineOptions.LineCapType.LineCapRound),
+                )
+            }
+        } else {
+            playbackActivePolyline?.remove()
+            playbackActivePolyline = null
+        }
+
+        val head = frame.headPoint?.let { LatLng(it.latitude, it.longitude) }
+        if (head != null) {
+            val existingMarker = playbackHeadMarker
+            if (existingMarker != null) {
+                existingMarker.position = head
+            } else {
+                val icon = playbackHeadIcon ?: createPlaybackHeadDescriptor().also { playbackHeadIcon = it }
+                playbackHeadMarker = map.addMarker(
+                    MarkerOptions()
+                        .position(head)
+                        .anchor(0.5f, 0.5f)
+                        .zIndex(6f)
+                        .icon(icon),
+                )
+            }
+            if (!frame.finished) {
+                // Smoothly pan camera to follow each leg transition without fighting touch/frame rate.
+                if (lastPlaybackLegIndex != frame.currentLegIndex) {
+                    lastPlaybackLegIndex = frame.currentLegIndex
+                    map.animateCamera(CameraUpdateFactory.newLatLng(head), 420L, null)
+                } else {
+                    map.moveCamera(CameraUpdateFactory.newLatLng(head))
+                }
+            }
+        }
+
+        if (frame.finished && !lastPlaybackFinished) {
+            lastPlaybackFinished = true
+            fitAllGroupsAnimated()
+        } else if (!frame.finished) {
+            lastPlaybackFinished = false
+        }
+    }
+
+    private fun clearPlaybackOverlays() {
+        playbackCompletedPolylines.forEach { it.remove() }
+        playbackCompletedPolylines.clear()
+        playbackActivePolyline?.remove()
+        playbackActivePolyline = null
+        playbackHeadMarker?.remove()
+        playbackHeadMarker = null
+    }
+
+    private fun createPlaybackHeadDescriptor(): BitmapDescriptor {
+        val sizePx = (24f * density).roundToInt().coerceAtLeast(24)
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bitmap)
+        val cx = sizePx / 2f
+        val cy = sizePx / 2f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = 0x331B6CE5
+        canvas.drawCircle(cx, cy, cx, paint)
+        paint.color = 0xFFFFFFFF.toInt()
+        canvas.drawCircle(cx, cy, cx * 0.62f, paint)
+        paint.color = TrailLineStyle.Preview.argb
+        canvas.drawCircle(cx, cy, cx * 0.42f, paint)
+        return BitmapDescriptorFactory.fromBitmap(bitmap)
+    }
+
+    private fun fitAllGroupsAnimated() {
+        val map = map ?: return
+        val points = groups.mapNotNull { mapCoordinates[it.center] }.distinct()
+        if (points.size < 2) return
+        val bounds = LatLngBounds.builder()
+        points.forEach(bounds::include)
+        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), (64 * density).toInt()))
+    }
+
     private fun fitPreviewLines(lines: List<List<RoutePoint>>) {
         val map = map ?: return
         val pts = lines.flatten().map { LatLng(it.latitude, it.longitude) }
@@ -252,6 +395,7 @@ private class AmapTrailController(
     private fun redrawOverlays() {
         val map = map ?: return
         val useDark = dark ?: false
+        clearPlaybackOverlays()
         map.clear()
         clusterByMarkerId.clear()
         polylineIds.clear()
@@ -291,10 +435,7 @@ private class AmapTrailController(
                     .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
                     .lineCapType(PolylineOptions.LineCapType.LineCapRound)
                     .setDottedLine(style != TrailLineStyle.Reference)
-                    .setDottedLineType(
-                        if (style == TrailLineStyle.Nearby) PolylineOptions.DOTTEDLINE_TYPE_SQUARE
-                        else PolylineOptions.DOTTEDLINE_TYPE_CIRCLE,
-                    )
+                    .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
                 map.addPolyline(options)?.let { polylineIds[it.id] = segment }
             }
         }
@@ -350,6 +491,7 @@ private class AmapTrailController(
 
     fun destroy() {
         pause()
+        clearPlaybackOverlays()
         val view = mapView
         mapView = null
         map = null

@@ -21,9 +21,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -34,14 +37,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,9 +57,11 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.photo.TripPhoto
@@ -77,6 +86,7 @@ internal fun TrailMapScreen(
     onEditPhoto: ((TripPhoto) -> Unit)? = null,
     onOpenTimeline: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val photosById = remember(photos) { photos.associateBy { it.id } }
     val photoNumbers = remember(photos) { photos.mapIndexed { index, photo -> photo.id to index + 1 }.toMap() }
     var listVisible by rememberSaveable { mutableStateOf(false) }
@@ -87,7 +97,101 @@ internal fun TrailMapScreen(
     var mapState by remember(mapProvider, onlineMapEnabled, apiKey, session.online) { mutableStateOf(MapLoadState.Loading) }
     var mapAttempt by remember { mutableIntStateOf(0) }
     val hasLocations = groups.isNotEmpty()
-    val useAmap = hasLocations && onlineMapEnabled && mapProvider.isImplemented && apiKey.isNotBlank() && session.online
+    val useAmap = hasLocations && onlineMapEnabled && mapProvider == MapProvider.Amap && apiKey.isNotBlank() && session.online
+    val useGoogle = hasLocations && onlineMapEnabled && mapProvider == MapProvider.Google && apiKey.isNotBlank() && session.online
+
+    val googleTileState by produceState<GoogleTileSessionState>(
+        initialValue = GoogleTileSessionState.Idle,
+        useGoogle,
+        apiKey,
+    ) {
+        if (useGoogle) {
+            value = GoogleTileSessionState.Loading
+            value = GoogleTileSessionManager.getOrCreateSession(apiKey)
+        } else {
+            value = GoogleTileSessionState.Idle
+        }
+    }
+    val activeGoogleSession = (googleTileState as? GoogleTileSessionState.Ready)?.session
+
+    // Build chronologically ordered playback legs in the active map's coordinate system.
+    val defaultGroupFormat = stringResource(R.string.place_group_default_name, 0)
+    val plannedGeometries = session.trail.segments.associateWith { session.geometry(it) }
+    val playbackLegs = remember(session.trail.segments, groups, plannedGeometries, useAmap, defaultGroupFormat) {
+        val plannedSet = plannedGeometries.entries.filter { it.value != null }.mapTo(HashSet()) { it.key }
+        val displaySegments = filterMapDisplaySegments(session.trail.segments, groups, plannedSet)
+        val groupByPhotoId = buildMap {
+            groups.forEach { g -> g.photos.forEach { put(it.id, g) } }
+        }
+        fun groupLabel(photoId: Long): String {
+            val g = groupByPhotoId[photoId]
+            return g?.customName ?: g?.let { context.getString(R.string.place_group_default_name, it.index) }
+                ?: context.getString(R.string.amap_photo_number, photoNumbers[photoId] ?: 1)
+        }
+        displaySegments.mapNotNull { seg ->
+            val planned = plannedGeometries[seg]?.flatten().orEmpty()
+            val pts = if (planned.size >= 2) {
+                planned
+            } else if (useAmap) {
+                val fromAmap = seg.from.toAmapCoordinate(context)
+                val toAmap = seg.to.toAmapCoordinate(context)
+                buildCurvedArc(
+                    RoutePoint(fromAmap.latitude, fromAmap.longitude),
+                    RoutePoint(toAmap.latitude, toAmap.longitude),
+                    steps = 24,
+                    curvature = 0.14,
+                )
+            } else {
+                buildCurvedArc(
+                    RoutePoint(seg.from.latitude, seg.from.longitude),
+                    RoutePoint(seg.to.latitude, seg.to.longitude),
+                    steps = 24,
+                    curvature = 0.14,
+                )
+            }
+            if (pts.size < 2) null else PlaybackLeg(seg, pts, groupLabel(seg.fromId), groupLabel(seg.toId))
+        }
+    }
+
+    var playbackOpen by remember { mutableStateOf(false) }
+    var playbackPlaying by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1f) }
+    var playbackElapsedMs by remember { mutableLongStateOf(0L) }
+    val playbackTotalMs = remember(playbackLegs.size) { totalPlaybackDurationMs(playbackLegs.size) }
+
+    LaunchedEffect(playbackLegs.map { it.segment.identity }) {
+        if (playbackLegs.isEmpty()) {
+            playbackOpen = false
+            playbackPlaying = false
+            playbackElapsedMs = 0L
+        } else if (playbackElapsedMs > playbackTotalMs) {
+            playbackElapsedMs = 0L
+        }
+    }
+
+    LaunchedEffect(playbackPlaying, playbackSpeed, playbackTotalMs) {
+        if (!playbackPlaying || playbackTotalMs <= 0L) return@LaunchedEffect
+        var lastFrameNanos = withFrameNanos { it }
+        while (playbackPlaying) {
+            val nowNanos = withFrameNanos { it }
+            val deltaMs = (((nowNanos - lastFrameNanos) / 1_000_000.0) * playbackSpeed).toLong().coerceIn(0L, 120L)
+            lastFrameNanos = nowNanos
+            val next = (playbackElapsedMs + deltaMs).coerceAtMost(playbackTotalMs)
+            playbackElapsedMs = next
+            if (next >= playbackTotalMs) {
+                playbackPlaying = false
+            }
+        }
+    }
+
+    val playbackFrame = remember(playbackOpen, playbackLegs, playbackElapsedMs) {
+        if (playbackOpen && playbackLegs.isNotEmpty()) {
+            samplePlaybackFrame(playbackLegs, playbackElapsedMs)
+        } else {
+            null
+        }
+    }
+
     val handleGroupClick: (PhotoPlaceGroup) -> Unit = { group ->
         if (onOpenGroup != null) {
             onOpenGroup(group)
@@ -99,7 +203,7 @@ internal fun TrailMapScreen(
     Column(modifier.fillMaxSize()) {
         if (hasLocations) {
             val activePreview = previewRoute
-            if (activePreview != null && useAmap) {
+            if (activePreview != null && (useAmap || useGoogle)) {
                 val summaryBits = buildList {
                     add(activePreview.title)
                     if (activePreview.option.summary.isNotBlank()) add(activePreview.option.summary)
@@ -126,16 +230,21 @@ internal fun TrailMapScreen(
                 val bannerText = when {
                     !onlineMapEnabled -> R.string.osm_banner_disabled
                     !session.online -> R.string.osm_banner_offline
+                    mapProvider == MapProvider.Google && apiKey.isBlank() -> R.string.google_banner_no_key
+                    mapProvider == MapProvider.Google && googleTileState is GoogleTileSessionState.Failed ->
+                        R.string.google_banner_tiles_fallback
+                    mapProvider == MapProvider.Google -> null
                     mapProvider == MapProvider.Esri -> R.string.osm_banner_esri
                     mapProvider == MapProvider.OpenStreetMap -> R.string.osm_banner_osm
-                    mapProvider == MapProvider.Google -> R.string.osm_banner_google_placeholder
                     else -> R.string.osm_banner_no_key
                 }
-                MapNoticeStrip(
-                    message = bannerText,
-                    action = R.string.amap_open_settings,
-                    onAction = onOpenSettings,
-                )
+                if (bannerText != null) {
+                    MapNoticeStrip(
+                        message = bannerText,
+                        action = R.string.amap_open_settings,
+                        onAction = onOpenSettings,
+                    )
+                }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (useAmap) {
@@ -148,6 +257,7 @@ internal fun TrailMapScreen(
                             onSegmentClick = { editing = it },
                             onLoadState = { mapState = it },
                             previewLines = previewRoute?.option?.lines,
+                            playbackFrame = playbackFrame,
                             focusGroupKey = focusGroupKey,
                             onFocusConsumed = onFocusConsumed,
                             modifier = Modifier.fillMaxSize(),
@@ -159,6 +269,9 @@ internal fun TrailMapScreen(
                         session = session,
                         onlineTilesEnabled = onlineMapEnabled && session.online,
                         tileSource = mapProvider.effectiveFreeTileSource(),
+                        googleTileSession = activeGoogleSession,
+                        previewLines = if (useGoogle) previewRoute?.option?.lines else null,
+                        playbackFrame = playbackFrame,
                         onGroupClick = handleGroupClick,
                         onSegmentClick = { editing = it },
                         focusGroupKey = focusGroupKey,
@@ -166,6 +279,71 @@ internal fun TrailMapScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+
+                // Floating non-linear trail playback button at top-end of map canvas.
+                if (playbackLegs.isNotEmpty()) {
+                    Surface(
+                        onClick = {
+                            if (!playbackOpen) {
+                                playbackOpen = true
+                                playbackElapsedMs = 0L
+                                playbackPlaying = true
+                            } else if (playbackFrame?.finished == true) {
+                                playbackElapsedMs = 0L
+                                playbackPlaying = true
+                            } else {
+                                playbackPlaying = !playbackPlaying
+                            }
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val iconRes = when {
+                                playbackPlaying -> R.drawable.ic_pause
+                                playbackFrame?.finished == true -> R.drawable.ic_replay
+                                else -> R.drawable.ic_play
+                            }
+                            val labelRes = when {
+                                playbackPlaying -> R.string.map_playback_pause
+                                playbackFrame?.finished == true -> R.string.map_playback_replay
+                                else -> R.string.map_playback_play
+                            }
+                            Icon(painterResource(iconRes), contentDescription = null)
+                            Text(stringResource(labelRes), style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+            if (playbackFrame != null) {
+                PlaybackHudBar(
+                    frame = playbackFrame,
+                    playing = playbackPlaying,
+                    speed = playbackSpeed,
+                    onTogglePlay = {
+                        if (playbackFrame.finished) {
+                            playbackElapsedMs = 0L
+                            playbackPlaying = true
+                        } else {
+                            playbackPlaying = !playbackPlaying
+                        }
+                    },
+                    onToggleSpeed = { playbackSpeed = if (playbackSpeed < 1.5f) 2f else 1f },
+                    onStop = {
+                        playbackPlaying = false
+                        playbackOpen = false
+                        playbackElapsedMs = 0L
+                    },
+                )
             }
             if (useAmap) {
                 when (mapState) {
@@ -297,8 +475,8 @@ fun RouteSegmentsScreen(
         header = {
             if (!onlineMapEnabled) {
                 MapMessage(R.string.amap_disabled_map, R.string.amap_open_settings, onOpenSettings)
-            } else if (mapProvider == MapProvider.Google) {
-                GoogleTrailPlaceholder(keyConfigured = apiKey.isNotBlank(), onOpenSettings = onOpenSettings)
+            } else if (mapProvider == MapProvider.Google && apiKey.isBlank()) {
+                GoogleKeyMissingBanner(onOpenSettings = onOpenSettings)
             } else if (mapProvider.freeTileSource != null) {
                 MapMessage(R.string.free_map_segments_notice, R.string.amap_open_settings, onOpenSettings)
             } else if (apiKey.isBlank()) {
@@ -353,7 +531,8 @@ private fun SegmentList(
                                 if (planned.summary.isNotBlank()) add(planned.summary)
                                 if (planned.durationSeconds > 0) add(formatRouteDuration(planned.durationSeconds))
                                 if (planned.distanceMeters > 0) add(formatRouteDistance(planned.distanceMeters))
-                                planned.costYuan?.let { add(stringResource(R.string.route_query_cost, it)) }
+                                val fare = planned.fareText ?: planned.costYuan?.let { stringResource(R.string.route_query_cost, it) }
+                                if (!fare.isNullOrBlank()) add(fare)
                             }.joinToString(" · ")
                             if (planSummary.isNotBlank()) {
                                 Text(
@@ -430,7 +609,8 @@ private fun SegmentEditor(
                                 if (currentOption.summary.isNotBlank()) add(currentOption.summary)
                                 if (currentOption.durationSeconds > 0) add(formatRouteDuration(currentOption.durationSeconds))
                                 if (currentOption.distanceMeters > 0) add(formatRouteDistance(currentOption.distanceMeters))
-                                currentOption.costYuan?.let { add(stringResource(R.string.route_query_cost, it)) }
+                                val fare = currentOption.fareText ?: currentOption.costYuan?.let { stringResource(R.string.route_query_cost, it) }
+                                if (!fare.isNullOrBlank()) add(fare)
                             }.joinToString(" · ")
                             if (headerBits.isNotBlank()) {
                                 Text(headerBits, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -610,13 +790,87 @@ private fun MapLegend() {
                         Color(style.argb),
                         start = center.copy(x = 0f),
                         end = center.copy(x = size.width),
-                        strokeWidth = 2.dp.toPx(),
-                        cap = if (style == TrailLineStyle.Distant) StrokeCap.Round else StrokeCap.Butt,
+                        strokeWidth = 2.5.dp.toPx(),
+                        cap = StrokeCap.Round,
                         pathEffect = intervals?.let { PathEffect.dashPathEffect(it) },
                     )
                 }
                 Text(stringResource(label), style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackHudBar(
+    frame: TrailPlaybackFrame,
+    playing: Boolean,
+    speed: Float,
+    onTogglePlay: () -> Unit,
+    onToggleSpeed: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(onClick = onTogglePlay) {
+                    val iconRes = when {
+                        playing -> R.drawable.ic_pause
+                        frame.finished -> R.drawable.ic_replay
+                        else -> R.drawable.ic_play
+                    }
+                    val descRes = when {
+                        playing -> R.string.map_playback_pause
+                        frame.finished -> R.string.map_playback_replay
+                        else -> R.string.map_playback_play
+                    }
+                    Icon(painterResource(iconRes), contentDescription = stringResource(descRes))
+                }
+                Text(
+                    text = if (frame.finished) {
+                        stringResource(R.string.map_playback_finished, frame.totalLegs)
+                    } else {
+                        stringResource(
+                            R.string.map_playback_leg_status,
+                            frame.fromLabel,
+                            frame.toLabel,
+                            frame.currentLegIndex + 1,
+                            frame.totalLegs,
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onToggleSpeed) {
+                    Text(
+                        stringResource(
+                            if (speed < 1.5f) R.string.map_playback_speed_1x else R.string.map_playback_speed_2x,
+                        ),
+                    )
+                }
+                IconButton(onClick = onStop) {
+                    Icon(
+                        painterResource(R.drawable.ic_close),
+                        contentDescription = stringResource(R.string.map_playback_stop),
+                    )
+                }
+            }
+            LinearProgressIndicator(
+                progress = { frame.overallProgress },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

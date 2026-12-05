@@ -186,7 +186,7 @@ internal fun SettingsContent(
                             selected = provider == mapProvider,
                             onSelect = {
                                 if (provider == mapProvider) return@MapProviderOption
-                                if (onlineMapEnabled && provider == MapProvider.Amap) {
+                                if (onlineMapEnabled && (provider == MapProvider.Amap || provider == MapProvider.Google)) {
                                     disclosureTarget = provider.name
                                 } else {
                                     onMapProviderChange(provider)
@@ -201,15 +201,6 @@ internal fun SettingsContent(
                     userKey = userApiKeys.forProvider(mapProvider),
                     onClick = onOpenApiKeySettings,
                 )
-                if (mapProvider == MapProvider.Google) {
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    Text(
-                        text = stringResource(R.string.settings_google_placeholder_notice),
-                        modifier = Modifier.padding(16.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
             }
             if (version != null) {
                 Text(

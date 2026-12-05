@@ -202,6 +202,43 @@ fun ApiKeySettingsScreen(
                     }
                 }
 
+                ApiKeySection(title = stringResource(R.string.settings_api_key_google_tutorial_section)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val googleSteps = listOf(
+                            R.string.settings_api_key_google_step_1,
+                            R.string.settings_api_key_google_step_2,
+                            R.string.settings_api_key_google_step_3,
+                            R.string.settings_api_key_google_step_4,
+                        )
+                        googleSteps.forEachIndexed { index, textRes ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    text = "${index + 1}.",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = stringResource(textRes),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { uriHandler.openUri("https://console.cloud.google.com/google/maps-apis/overview") },
+                            modifier = Modifier.padding(top = 4.dp),
+                        ) {
+                            Text(stringResource(R.string.settings_api_key_open_google_console))
+                        }
+                    }
+                }
+
                 ApiKeySection(title = stringResource(R.string.settings_api_key_nokey_section)) {
                     Text(
                         text = stringResource(R.string.settings_api_key_nokey_body),
