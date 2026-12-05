@@ -65,6 +65,8 @@ internal fun TripDetailScreen(
     onAddPhotos: () -> Unit,
     onOpenFiles: () -> Unit,
     onSaveLocation: suspend (TripPhoto, PhotoLocation) -> Unit,
+    onClearLocations: suspend (List<Long>) -> Unit,
+    onDeletePhotos: suspend (List<Long>) -> Unit,
     onRenameGroup: suspend (PhotoPlaceGroup, String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -150,7 +152,12 @@ internal fun TripDetailScreen(
                         label = "trip page",
                     ) { current ->
                         when (current) {
-                            TripPage.Timeline -> PhotoTimeline(photos, onEditLocation = { editingPhotoId = it.id })
+                            TripPage.Timeline -> PhotoTimeline(
+                                photos = photos,
+                                onEditLocation = { editingPhotoId = it.id },
+                                onClearLocations = onClearLocations,
+                                onDeletePhotos = onDeletePhotos,
+                            )
                             TripPage.Groups -> PlaceGroupsScreen(
                                 groups = placeGroups,
                                 unlocatedCount = unlocatedCount,
@@ -162,6 +169,8 @@ internal fun TripDetailScreen(
                                     page = TripPage.Map
                                 },
                                 onEditLocation = { editingPhotoId = it.id },
+                                onClearLocations = onClearLocations,
+                                onDeletePhotos = onDeletePhotos,
                                 onOpenTimeline = { page = TripPage.Timeline },
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -212,6 +221,7 @@ internal fun TripDetailScreen(
             photo = editingPhoto,
             onDismiss = { editingPhotoId = null },
             onSave = { onSaveLocation(editingPhoto, it) },
+            onClearLocation = { onClearLocations(listOf(editingPhoto.id)) },
         )
     }
 }

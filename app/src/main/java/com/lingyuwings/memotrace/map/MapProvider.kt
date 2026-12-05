@@ -1,15 +1,57 @@
 package com.lingyuwings.memotrace.map
 
 import android.content.Context
+import com.lingyuwings.memotrace.R
+
+/** Key-free Web Mercator raster tile sources usable without a map vendor API key. */
+enum class FreeMapTileSource(
+    val cacheDirName: String,
+    val attributionRes: Int,
+) {
+    /** Esri ArcGIS Online World Street Map (WGS84, commonly reachable directly in mainland China). */
+    Esri(
+        cacheDirName = "esri-street",
+        attributionRes = R.string.esri_attribution,
+    ),
+
+    /** OpenStreetMap standard raster tiles (WGS84). */
+    OpenStreetMap(
+        cacheDirName = "osm-standard",
+        attributionRes = R.string.osm_attribution,
+    ),
+    ;
+
+    fun tileUrl(z: Int, x: Int, y: Int): String = when (this) {
+        // Esri ArcGIS REST MapServer tile path order is {z}/{y}/{x} (level/row/column).
+        Esri -> "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x"
+        OpenStreetMap -> "https://tile.openstreetmap.org/$z/$x/$y.png"
+    }
+}
 
 /** Online map and route planning provider selectable in settings. */
 enum class MapProvider {
     Amap,
+    Esri,
+    OpenStreetMap,
     Google,
     ;
 
+    /** True when the provider supports native SDK map + route planning with a user API key. */
     val isImplemented: Boolean
         get() = this == Amap
+
+    val requiresApiKey: Boolean
+        get() = this == Amap || this == Google
+
+    val freeTileSource: FreeMapTileSource?
+        get() = when (this) {
+            Esri -> FreeMapTileSource.Esri
+            OpenStreetMap -> FreeMapTileSource.OpenStreetMap
+            Amap, Google -> null
+        }
+
+    /** Returns the selected key-free tile source, defaulting to Esri when falling back from keyed providers. */
+    fun effectiveFreeTileSource(): FreeMapTileSource = freeTileSource ?: FreeMapTileSource.Esri
 
     companion object {
         fun fromName(name: String?): MapProvider =
@@ -25,6 +67,7 @@ data class MapApiKeys(
     fun forProvider(provider: MapProvider): String = when (provider) {
         MapProvider.Amap -> amap
         MapProvider.Google -> google
+        MapProvider.Esri, MapProvider.OpenStreetMap -> ""
     }
 
     fun withKey(provider: MapProvider, value: String): MapApiKeys {
@@ -32,6 +75,7 @@ data class MapApiKeys(
         return when (provider) {
             MapProvider.Amap -> copy(amap = cleaned)
             MapProvider.Google -> copy(google = cleaned)
+            MapProvider.Esri, MapProvider.OpenStreetMap -> this
         }
     }
 }
@@ -50,8 +94,21 @@ fun maskMapApiKey(key: String): String {
 /** Provider-neutral geographic coordinate in the active provider's map coordinate system. */
 data class RoutePoint(val latitude: Double, val longitude: Double)
 
+/** One candidate route/transit option returned by a map provider. */
+internal data class RouteOption(
+    val lines: List<List<RoutePoint>>,
+    val distanceMeters: Int = 0,
+    val durationSeconds: Int = 0,
+    val costYuan: Float? = null,
+    val summary: String = "",
+    val steps: List<String> = emptyList(),
+)
+
 internal sealed interface RoutePlanResult {
-    data class Success(val lines: List<List<RoutePoint>>) : RoutePlanResult
+    data class Success(val options: List<RouteOption>) : RoutePlanResult {
+        val primary: RouteOption get() = options.first()
+        val lines: List<List<RoutePoint>> get() = primary.lines
+    }
     data class NoRoute(val errorCode: Int? = null) : RoutePlanResult
     data class Authentication(val errorCode: Int? = null) : RoutePlanResult
     data class QuotaExceeded(val errorCode: Int? = null) : RoutePlanResult
@@ -71,5 +128,5 @@ internal interface TrailRoutePlanner {
 
 internal fun routePlannerFor(provider: MapProvider): TrailRoutePlanner = when (provider) {
     MapProvider.Amap -> AmapRoutePlanner
-    MapProvider.Google -> GoogleRoutePlanner
+    MapProvider.Esri, MapProvider.OpenStreetMap, MapProvider.Google -> GoogleRoutePlanner
 }

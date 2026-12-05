@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
                         val prefKey = when (provider) {
                             MapProvider.Amap -> "amap_api_key"
                             MapProvider.Google -> "google_api_key"
+                            MapProvider.Esri, MapProvider.OpenStreetMap -> return@MemoTraceApp
                         }
                         settings.edit().apply {
                             if (cleaned.isEmpty()) remove(prefKey) else putString(prefKey, cleaned)

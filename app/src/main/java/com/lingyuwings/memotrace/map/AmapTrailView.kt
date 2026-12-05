@@ -36,6 +36,7 @@ internal enum class TrailLineStyle(val argb: Int) {
     Nearby(0xff505b65.toInt()),
     Distant(0xff9c5b05.toInt()),
     Reference(0xff007a69.toInt()),
+    Preview(0xff1b6ce5.toInt()),
 }
 
 @Composable
@@ -47,6 +48,7 @@ internal fun AmapTrailView(
     onSegmentClick: (PhotoSegment) -> Unit,
     onLoadState: (MapLoadState) -> Unit,
     modifier: Modifier = Modifier,
+    previewLines: List<List<RoutePoint>>? = null,
     focusGroupKey: String? = null,
     onFocusConsumed: () -> Unit = {},
 ) {
@@ -70,7 +72,7 @@ internal fun AmapTrailView(
     AndroidView(
         factory = { view.create() },
         modifier = modifier,
-        update = { view.draw(groups, segments, dark) },
+        update = { view.draw(groups, segments, previewLines, dark) },
     )
     LaunchedEffect(focusGroupKey, groups, state) {
         if (focusGroupKey != null && state == MapLoadState.Ready) {
@@ -120,6 +122,7 @@ private class AmapTrailController(
     private var lastClusteredZoom = Double.NaN
     private var groups = emptyList<PhotoPlaceGroup>()
     private var segments = emptyMap<PhotoSegment, List<List<RoutePoint>>?>()
+    private var previewLines: List<List<RoutePoint>>? = null
     private var mapCoordinates = emptyMap<Wgs84, LatLng>()
     private val clusterByMarkerId = mutableMapOf<String, MapGroupCluster>()
     private val polylineIds = mutableMapOf<String, PhotoSegment>()
@@ -181,6 +184,7 @@ private class AmapTrailController(
     fun draw(
         newGroups: List<PhotoPlaceGroup>,
         newSegments: Map<PhotoSegment, List<List<RoutePoint>>?>,
+        newPreviewLines: List<List<RoutePoint>>?,
         useDarkMap: Boolean,
     ) {
         val map = map ?: return
@@ -190,7 +194,7 @@ private class AmapTrailController(
                 map.mapType = if (useDarkMap) AMap.MAP_TYPE_NIGHT else AMap.MAP_TYPE_NORMAL
                 dark = useDarkMap
             }
-            if (!themeChanged && newGroups == groups && newSegments == segments) return
+            if (!themeChanged && newGroups == groups && newSegments == segments && newPreviewLines == previewLines) return
             val allPoints = buildSet {
                 newGroups.forEach { add(it.center) }
                 newSegments.keys.forEach {
@@ -201,15 +205,27 @@ private class AmapTrailController(
             if (allPoints != mapCoordinates.keys) {
                 mapCoordinates = allPoints.associateWith { it.toAmapCoordinate(context) }
             }
+            val previewChanged = newPreviewLines != previewLines && !newPreviewLines.isNullOrEmpty()
             groups = newGroups
             segments = newSegments
+            previewLines = newPreviewLines
             fitInitialCamera()
             redrawOverlays()
+            if (previewChanged) fitPreviewLines(newPreviewLines.orEmpty())
         } catch (_: Exception) {
             onLoad(MapLoadState.Failed)
         } catch (_: LinkageError) {
             onLoad(MapLoadState.Failed)
         }
+    }
+
+    private fun fitPreviewLines(lines: List<List<RoutePoint>>) {
+        val map = map ?: return
+        val pts = lines.flatten().map { LatLng(it.latitude, it.longitude) }
+        if (pts.size < 2) return
+        val bounds = LatLngBounds.builder()
+        pts.forEach(bounds::include)
+        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), (64 * density).toInt()))
     }
 
     fun focusOn(group: PhotoPlaceGroup) {
@@ -240,22 +256,40 @@ private class AmapTrailController(
         clusterByMarkerId.clear()
         polylineIds.clear()
 
-        for ((segment, geometry) in segments) {
+        val plannedSet = segments.entries.filter { it.value != null }.mapTo(HashSet()) { it.key }
+        val visibleSegments = filterMapDisplaySegments(segments.keys.toList(), groups, plannedSet)
+        for (segment in visibleSegments) {
+            val geometry = segments[segment]
             val style = when {
                 geometry != null -> TrailLineStyle.Reference
                 segment.isNearby -> TrailLineStyle.Nearby
                 else -> TrailLineStyle.Distant
             }
-            val lines = geometry?.map { segmentLine ->
-                segmentLine.map { LatLng(it.latitude, it.longitude) }
-            } ?: listOf(
-                listOfNotNull(mapCoordinates[segment.from], mapCoordinates[segment.to]),
-            )
+            val lines = if (geometry != null) {
+                geometry.map { segmentLine -> segmentLine.map { LatLng(it.latitude, it.longitude) } }
+            } else {
+                val start = mapCoordinates[segment.from]
+                val end = mapCoordinates[segment.to]
+                if (start != null && end != null) {
+                    listOf(
+                        buildCurvedArc(
+                            RoutePoint(start.latitude, start.longitude),
+                            RoutePoint(end.latitude, end.longitude),
+                            steps = 20,
+                            curvature = 0.14,
+                        ).map { LatLng(it.latitude, it.longitude) },
+                    )
+                } else {
+                    emptyList()
+                }
+            }
             for (line in lines) {
                 if (line.size < 2) continue
                 val options = PolylineOptions().addAll(line).color(style.argb)
-                    .width(6 * density)
+                    .width(if (geometry != null) 6.5f * density else 5f * density)
                     .zIndex(if (geometry != null) 2f else 1f)
+                    .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                    .lineCapType(PolylineOptions.LineCapType.LineCapRound)
                     .setDottedLine(style != TrailLineStyle.Reference)
                     .setDottedLineType(
                         if (style == TrailLineStyle.Nearby) PolylineOptions.DOTTEDLINE_TYPE_SQUARE
@@ -263,6 +297,20 @@ private class AmapTrailController(
                     )
                 map.addPolyline(options)?.let { polylineIds[it.id] = segment }
             }
+        }
+
+        // Draw highlighted route/transit query preview lines on top when active.
+        for (line in previewLines.orEmpty()) {
+            if (line.size < 2) continue
+            val coords = line.map { LatLng(it.latitude, it.longitude) }
+            map.addPolyline(
+                PolylineOptions().addAll(coords)
+                    .color(TrailLineStyle.Preview.argb)
+                    .width(8f * density)
+                    .zIndex(3f)
+                    .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
+                    .lineCapType(PolylineOptions.LineCapType.LineCapRound),
+            )
         }
 
         val clusterRadiusPx = if (currentZoom >= 17.5) 22.0 * density else 68.0 * density

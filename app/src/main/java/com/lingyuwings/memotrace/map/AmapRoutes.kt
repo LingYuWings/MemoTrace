@@ -11,6 +11,7 @@ import com.amap.api.services.geocoder.GeocodeSearch
 import com.amap.api.services.geocoder.RegeocodeQuery
 import com.amap.api.services.route.RouteSearch
 import com.amap.api.services.route.RouteSearchV2
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -53,26 +54,34 @@ internal object AmapRoutePlanner : TrailRoutePlanner {
         key: String,
         segment: PhotoSegment,
         mode: RouteMode,
-    ): RoutePlanResult {
-        configureAmap(context, key)
-        val from = segment.from.toAmapCoordinate(context).toSearchPoint()
-        val to = segment.to.toAmapCoordinate(context).toSearchPoint()
-        return try {
-            if (mode == RouteMode.Transit) {
-                val lines = planTransit(context, from, to)
-                if (lines.isNotEmpty()) RoutePlanResult.Success(lines) else RoutePlanResult.NoRoute()
-            } else {
-                planRoadRoute(context, from, to, mode)
-            }
-        } catch (canceled: CancellationException) {
-            throw canceled
-        } catch (error: AMapException) {
-            classifyAmapError(error.errorCode)
-        } catch (_: Exception) {
-            RoutePlanResult.Failed()
-        } catch (_: LinkageError) {
-            RoutePlanResult.Failed()
+    ): RoutePlanResult = queryAmapRoutes(context, key, segment.from, segment.to, mode)
+}
+
+internal suspend fun queryAmapRoutes(
+    context: Context,
+    key: String,
+    fromWgs84: Wgs84,
+    toWgs84: Wgs84,
+    mode: RouteMode,
+): RoutePlanResult {
+    configureAmap(context, key)
+    val from = fromWgs84.toAmapCoordinate(context).toSearchPoint()
+    val to = toWgs84.toAmapCoordinate(context).toSearchPoint()
+    return try {
+        if (mode == RouteMode.Transit) {
+            val options = planTransit(context, from, to)
+            if (options.isNotEmpty()) RoutePlanResult.Success(options) else RoutePlanResult.NoRoute()
+        } else {
+            planRoadRoute(context, from, to, mode)
         }
+    } catch (canceled: CancellationException) {
+        throw canceled
+    } catch (error: AMapException) {
+        classifyAmapError(error.errorCode)
+    } catch (_: Exception) {
+        RoutePlanResult.Failed()
+    } catch (_: LinkageError) {
+        RoutePlanResult.Failed()
     }
 }
 
@@ -83,7 +92,7 @@ private suspend fun planRoadRoute(
     mode: RouteMode,
 ): RoutePlanResult {
     var v2Error: AMapException? = null
-    val v2Lines = try {
+    val v2Options = try {
         planWithV2(context, from, to, mode)
     } catch (canceled: CancellationException) {
         throw canceled
@@ -92,17 +101,17 @@ private suspend fun planRoadRoute(
         v2Error = error
         emptyList()
     }
-    if (v2Lines.isNotEmpty()) return RoutePlanResult.Success(v2Lines)
+    if (v2Options.isNotEmpty()) return RoutePlanResult.Success(v2Options)
 
     currentCoroutineContext().ensureActive()
-    val v1Lines = try {
+    val v1Options = try {
         planWithV1(context, from, to, mode)
     } catch (canceled: CancellationException) {
         throw canceled
     } catch (error: AMapException) {
         return classifyAmapError(error.errorCode)
     }
-    if (v1Lines.isNotEmpty()) return RoutePlanResult.Success(v1Lines)
+    if (v1Options.isNotEmpty()) return RoutePlanResult.Success(v1Options)
     return v2Error?.let { classifyAmapError(it.errorCode) } ?: RoutePlanResult.NoRoute()
 }
 
@@ -111,22 +120,39 @@ private suspend fun planWithV2(
     from: LatLonPoint,
     to: LatLonPoint,
     mode: RouteMode,
-): List<List<RoutePoint>> {
+): List<RouteOption> {
     val endpoints = RouteSearchV2.FromAndTo(from, to)
     val search = RouteSearchV2(context.applicationContext)
+    val fields = RouteSearchV2.ShowFields.POLINE or RouteSearchV2.ShowFields.COST
     return runInterruptible(Dispatchers.IO) {
-        val stepLines = when (mode) {
+        when (mode) {
             RouteMode.Walk -> search.calculateWalkRoute(
-                RouteSearchV2.WalkRouteQuery(endpoints).apply { showFields = RouteSearchV2.ShowFields.POLINE },
-            )?.paths.orEmpty().firstNotNullOfOrNull { path ->
-                mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }).takeIf { it.isNotEmpty() }
-            }
+                RouteSearchV2.WalkRouteQuery(endpoints).apply { showFields = fields },
+            )?.paths.orEmpty().mapNotNull { path ->
+                val lines = smoothLines(mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }))
+                if (lines.isEmpty()) return@mapNotNull null
+                val instructions = path.steps.orEmpty().mapNotNull { it.instruction?.takeIf(String::isNotBlank) }.take(8)
+                RouteOption(
+                    lines = lines,
+                    distanceMeters = path.distance.roundToInt(),
+                    durationSeconds = path.duration.toInt(),
+                    steps = instructions,
+                )
+            }.take(3)
 
             RouteMode.Cycle -> search.calculateRideRoute(
-                RouteSearchV2.RideRouteQuery(endpoints).apply { showFields = RouteSearchV2.ShowFields.POLINE },
-            )?.paths.orEmpty().firstNotNullOfOrNull { path ->
-                mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }).takeIf { it.isNotEmpty() }
-            }
+                RouteSearchV2.RideRouteQuery(endpoints).apply { showFields = fields },
+            )?.paths.orEmpty().mapNotNull { path ->
+                val lines = smoothLines(mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }))
+                if (lines.isEmpty()) return@mapNotNull null
+                val instructions = path.steps.orEmpty().mapNotNull { it.instruction?.takeIf(String::isNotBlank) }.take(8)
+                RouteOption(
+                    lines = lines,
+                    distanceMeters = path.distance.roundToInt(),
+                    durationSeconds = path.duration.toInt(),
+                    steps = instructions,
+                )
+            }.take(3)
 
             RouteMode.Drive -> {
                 val query = RouteSearchV2.DriveRouteQuery(
@@ -135,15 +161,24 @@ private suspend fun planWithV2(
                     null,
                     null,
                     null,
-                ).apply { showFields = RouteSearchV2.ShowFields.POLINE }
-                search.calculateDriveRoute(query)?.paths.orEmpty().firstNotNullOfOrNull { path ->
-                    mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }).takeIf { it.isNotEmpty() }
-                }
+                ).apply { showFields = fields }
+                search.calculateDriveRoute(query)?.paths.orEmpty().mapNotNull { path ->
+                    val lines = smoothLines(mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }))
+                    if (lines.isEmpty()) return@mapNotNull null
+                    val duration = path.cost?.duration?.roundToInt()?.takeIf { it > 0 } ?: path.duration.toInt()
+                    val instructions = path.steps.orEmpty().mapNotNull { it.instruction?.takeIf(String::isNotBlank) }.take(8)
+                    RouteOption(
+                        lines = lines,
+                        distanceMeters = path.distance.roundToInt(),
+                        durationSeconds = duration,
+                        summary = path.strategy?.takeIf(String::isNotBlank).orEmpty(),
+                        steps = instructions,
+                    )
+                }.take(3)
             }
 
             RouteMode.Transit -> error("Transit uses its own query")
         }
-        stepLines.orEmpty()
     }
 }
 
@@ -152,27 +187,43 @@ private suspend fun planWithV1(
     from: LatLonPoint,
     to: LatLonPoint,
     mode: RouteMode,
-): List<List<RoutePoint>> {
+): List<RouteOption> {
     val endpoints = RouteSearch.FromAndTo(from, to)
     val search = RouteSearch(context.applicationContext)
     return runInterruptible(Dispatchers.IO) {
-        val stepLines = when (mode) {
+        when (mode) {
             RouteMode.Walk -> {
                 val query = RouteSearch.WalkRouteQuery(endpoints).apply {
                     extensions = RouteSearch.EXTENSIONS_ALL
                 }
-                search.calculateWalkRoute(query)?.paths.orEmpty().firstNotNullOfOrNull { path ->
-                    mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }).takeIf { it.isNotEmpty() }
-                }
+                search.calculateWalkRoute(query)?.paths.orEmpty().mapNotNull { path ->
+                    val lines = smoothLines(mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }))
+                    if (lines.isEmpty()) return@mapNotNull null
+                    val instructions = path.steps.orEmpty().mapNotNull { it.instruction?.takeIf(String::isNotBlank) }.take(8)
+                    RouteOption(
+                        lines = lines,
+                        distanceMeters = path.distance.roundToInt(),
+                        durationSeconds = path.duration.toInt(),
+                        steps = instructions,
+                    )
+                }.take(3)
             }
 
             RouteMode.Cycle -> {
                 val query = RouteSearch.RideRouteQuery(endpoints).apply {
                     extensions = RouteSearch.EXTENSIONS_ALL
                 }
-                search.calculateRideRoute(query)?.paths.orEmpty().firstNotNullOfOrNull { path ->
-                    mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }).takeIf { it.isNotEmpty() }
-                }
+                search.calculateRideRoute(query)?.paths.orEmpty().mapNotNull { path ->
+                    val lines = smoothLines(mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }))
+                    if (lines.isEmpty()) return@mapNotNull null
+                    val instructions = path.steps.orEmpty().mapNotNull { it.instruction?.takeIf(String::isNotBlank) }.take(8)
+                    RouteOption(
+                        lines = lines,
+                        distanceMeters = path.distance.roundToInt(),
+                        durationSeconds = path.duration.toInt(),
+                        steps = instructions,
+                    )
+                }.take(3)
             }
 
             RouteMode.Drive -> {
@@ -183,50 +234,96 @@ private suspend fun planWithV1(
                     null,
                     "",
                 ).apply { extensions = RouteSearch.EXTENSIONS_ALL }
-                search.calculateDriveRoute(query)?.paths.orEmpty().firstNotNullOfOrNull { path ->
-                    mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }).takeIf { it.isNotEmpty() }
-                }
+                search.calculateDriveRoute(query)?.paths.orEmpty().mapNotNull { path ->
+                    val lines = smoothLines(mergeStepPolylines(path.steps.orEmpty().map { it.polyline.toRoutePoints() }))
+                    if (lines.isEmpty()) return@mapNotNull null
+                    val instructions = path.steps.orEmpty().mapNotNull { it.instruction?.takeIf(String::isNotBlank) }.take(8)
+                    RouteOption(
+                        lines = lines,
+                        distanceMeters = path.distance.roundToInt(),
+                        durationSeconds = path.duration.toInt(),
+                        summary = path.strategy?.takeIf(String::isNotBlank).orEmpty(),
+                        steps = instructions,
+                    )
+                }.take(3)
             }
 
             RouteMode.Transit -> error("Transit uses its own query")
         }
-        stepLines.orEmpty()
     }
 }
 
-private suspend fun planTransit(context: Context, from: LatLonPoint, to: LatLonPoint): List<List<RoutePoint>> {
+private suspend fun planTransit(context: Context, from: LatLonPoint, to: LatLonPoint): List<RouteOption> {
     val geocoder = GeocodeSearch(context.applicationContext)
     val fromCity = lookupCity(geocoder, from) ?: return emptyList()
     val toCity = lookupCity(geocoder, to) ?: return emptyList()
     currentCoroutineContext().ensureActive()
 
-    val query = RouteSearch.BusRouteQuery(RouteSearch.FromAndTo(from, to), RouteSearch.BUS_LEASE_WALK, fromCity, 0)
+    val query = RouteSearch.BusRouteQuery(RouteSearch.FromAndTo(from, to), RouteSearch.BUS_DEFAULT, fromCity, 0)
     query.setCityd(toCity)
     query.setExtensions(RouteSearch.EXTENSIONS_ALL)
     val search = RouteSearch(context.applicationContext)
     return runInterruptible(Dispatchers.IO) {
-        search.calculateBusRoute(query)?.paths.orEmpty().firstNotNullOfOrNull { path ->
+        search.calculateBusRoute(query)?.paths.orEmpty().mapNotNull { path ->
             val lines = mutableListOf<List<RoutePoint>>()
+            val stepLabels = mutableListOf<String>()
+            val lineNames = mutableListOf<String>()
             for (step in path.steps.orEmpty()) {
-                // Cross-city schemes may omit the train/taxi geometry. Keep the fallback in that case.
-                if (step.railway != null || step.taxi != null) return@firstNotNullOfOrNull null
+                // Cross-city schemes may omit train/taxi geometry; skip unplottable plans.
+                if (step.railway != null || step.taxi != null) return@mapNotNull null
                 val walk = step.walk
                 if (walk != null && walk.distance > 0) {
                     val walkingLine = mergeStepPolylines(
                         walk.steps.orEmpty().map { it.polyline.toRoutePoints() },
-                    ).firstOrNull()
+                    ).firstOrNull()?.let { smoothRoutePolyline(it) }
                     if (walkingLine != null) lines.add(walkingLine)
+                    stepLabels.add("步行 ${formatRouteDistance(walk.distance.roundToInt())}")
                 }
-                if (!step.busLines.isNullOrEmpty()) {
-                    val ride = step.busLines.firstNotNullOfOrNull {
-                        mergeStepPolylines(listOf(it.polyline.toRoutePoints())).firstOrNull()
+                val busLine = step.busLines.orEmpty().firstOrNull()
+                if (busLine != null) {
+                    val ride = mergeStepPolylines(listOf(busLine.polyline.toRoutePoints()))
+                        .firstOrNull()
+                        ?.let { smoothRoutePolyline(it) }
+                        ?: return@mapNotNull null
+                    lines.add(ride)
+                    val shortName = cleanTransitLineName(busLine.busLineName)
+                    if (shortName.isNotEmpty()) lineNames.add(shortName)
+                    val dep = busLine.departureBusStation?.busStationName.orEmpty()
+                    val arr = busLine.arrivalBusStation?.busStationName.orEmpty()
+                    val stops = busLine.passStationNum + 1
+                    val detail = buildString {
+                        append(shortName.ifEmpty { "公交/地铁" })
+                        if (dep.isNotEmpty() && arr.isNotEmpty()) {
+                            append("（").append(dep).append(" → ").append(arr)
+                            if (stops > 0) append("，").append(stops).append(" 站")
+                            append("）")
+                        }
                     }
-                    lines.add(ride ?: return@firstNotNullOfOrNull null)
+                    stepLabels.add(detail)
                 }
             }
-            lines.takeIf { it.isNotEmpty() }
-        }.orEmpty()
+            if (lines.isEmpty()) return@mapNotNull null
+            val summary = if (lineNames.isNotEmpty()) {
+                lineNames.joinToString(" → ")
+            } else {
+                "步行 ${formatRouteDistance(path.walkDistance.roundToInt())}"
+            }
+            RouteOption(
+                lines = lines,
+                distanceMeters = path.distance.roundToInt(),
+                durationSeconds = path.duration.toInt(),
+                costYuan = path.cost.takeIf { it > 0f },
+                summary = summary,
+                steps = stepLabels,
+            )
+        }.take(3)
     }
+}
+
+private fun cleanTransitLineName(raw: String?): String {
+    val trimmed = raw?.trim().orEmpty()
+    val paren = trimmed.indexOf('(').takeIf { it > 0 } ?: trimmed.indexOf('（').takeIf { it > 0 }
+    return (if (paren != null) trimmed.substring(0, paren) else trimmed).trim()
 }
 
 private suspend fun lookupCity(geocoder: GeocodeSearch, point: LatLonPoint): String? =
@@ -280,6 +377,9 @@ internal fun mergeStepPolylines(steps: List<List<RoutePoint>>): List<List<RouteP
     }
     return if (merged.size >= 2 && merged.any { it != merged.first() }) listOf(merged) else emptyList()
 }
+
+private fun smoothLines(lines: List<List<RoutePoint>>): List<List<RoutePoint>> =
+    lines.map { smoothRoutePolyline(it) }.filter { it.size >= 2 }
 
 private fun LatLng.toSearchPoint() = LatLonPoint(latitude, longitude)
 

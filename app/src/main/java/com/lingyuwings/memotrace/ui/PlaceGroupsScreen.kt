@@ -52,10 +52,15 @@ internal fun PlaceGroupsScreen(
     onRenameGroup: suspend (PhotoPlaceGroup, String) -> Unit,
     onLocateOnMap: (PhotoPlaceGroup) -> Unit,
     onEditLocation: (TripPhoto) -> Unit,
+    onClearLocations: suspend (List<Long>) -> Unit,
+    onDeletePhotos: suspend (List<Long>) -> Unit,
     onOpenTimeline: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var renamingKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var clearingGroupKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val selectedGroup = groups.firstOrNull { it.key == selectedGroupKey }
 
     if (groups.isEmpty()) {
@@ -86,7 +91,10 @@ internal fun PlaceGroupsScreen(
             onBackToList = { onSelectGroup(null) },
             onRename = { renamingKey = selectedGroup.key },
             onLocateOnMap = { onLocateOnMap(selectedGroup) },
+            onClearGroupLocations = { clearingGroupKey = selectedGroup.key },
             onEditLocation = onEditLocation,
+            onClearLocations = onClearLocations,
+            onDeletePhotos = onDeletePhotos,
             modifier = modifier,
         )
     } else {
@@ -134,6 +142,46 @@ internal fun PlaceGroupsScreen(
             group = renamingGroup,
             onDismiss = { renamingKey = null },
             onSave = { name -> onRenameGroup(renamingGroup, name) },
+        )
+    }
+
+    val clearingGroup = groups.firstOrNull { it.key == clearingGroupKey }
+    if (clearingGroup != null) {
+        val displayName = clearingGroup.customName ?: stringResource(R.string.place_group_default_name, clearingGroup.index)
+        AlertDialog(
+            onDismissRequest = { if (!clearing) clearingGroupKey = null },
+            title = { Text(stringResource(R.string.place_group_clear_location)) },
+            text = {
+                Text(stringResource(R.string.place_group_clear_location_confirm, displayName, clearingGroup.photos.size))
+            },
+            confirmButton = {
+                Button(
+                    enabled = !clearing,
+                    onClick = {
+                        clearing = true
+                        scope.launch {
+                            try {
+                                onClearLocations(clearingGroup.photos.map { it.id })
+                                clearingGroupKey = null
+                                onSelectGroup(null)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                // Keep dialog open so the user can retry.
+                            } finally {
+                                clearing = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.photo_clear_location))
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !clearing, onClick = { clearingGroupKey = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
         )
     }
 }
@@ -201,7 +249,10 @@ private fun PlaceGroupDetailView(
     onBackToList: () -> Unit,
     onRename: () -> Unit,
     onLocateOnMap: () -> Unit,
+    onClearGroupLocations: () -> Unit,
     onEditLocation: (TripPhoto) -> Unit,
+    onClearLocations: suspend (List<Long>) -> Unit,
+    onDeletePhotos: suspend (List<Long>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val displayName = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
@@ -241,6 +292,9 @@ private fun PlaceGroupDetailView(
                     Button(onClick = onLocateOnMap) {
                         Text(stringResource(R.string.place_group_locate_on_map))
                     }
+                    TextButton(onClick = onClearGroupLocations) {
+                        Text(stringResource(R.string.place_group_clear_location))
+                    }
                 }
             }
         }
@@ -248,6 +302,9 @@ private fun PlaceGroupDetailView(
         PhotoTimeline(
             photos = group.photos,
             onEditLocation = onEditLocation,
+            onClearLocations = onClearLocations,
+            onDeletePhotos = onDeletePhotos,
+            showFilterBar = false,
         )
     }
 }

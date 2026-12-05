@@ -67,11 +67,6 @@ fun SettingsScreen(
     onOnlineMapEnabledChange: (Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
-    var disclosureTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
-    val version = remember(context) { appVersion(context) }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -87,119 +82,174 @@ fun SettingsScreen(
             )
         },
     ) { insets ->
-        Box(
-            modifier = Modifier.padding(insets).fillMaxSize(),
-            contentAlignment = Alignment.TopCenter,
+        SettingsContent(
+            themeMode = themeMode,
+            onThemeModeChange = onThemeModeChange,
+            onlineMapEnabled = onlineMapEnabled,
+            mapProvider = mapProvider,
+            onMapProviderChange = onMapProviderChange,
+            userApiKeys = userApiKeys,
+            onOpenApiKeySettings = onOpenApiKeySettings,
+            onOnlineMapEnabledChange = onOnlineMapEnabledChange,
+            modifier = Modifier.padding(insets),
+        )
+    }
+}
+
+@Composable
+internal fun SettingsContent(
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onlineMapEnabled: Boolean,
+    mapProvider: MapProvider,
+    onMapProviderChange: (MapProvider) -> Unit,
+    userApiKeys: MapApiKeys,
+    onOpenApiKeySettings: () -> Unit,
+    onOnlineMapEnabledChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var disclosureTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val version = remember(context) { appVersion(context) }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 640.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            Column(
-                modifier = Modifier.widthIn(max = 640.dp)
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-                SettingsSection(title = stringResource(R.string.settings_appearance)) {
-                    Column(modifier = Modifier.selectableGroup()) {
-                        ThemeMode.entries.forEachIndexed { index, option ->
-                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                            ThemeOption(
-                                option = option,
-                                selected = option == themeMode,
-                                onSelect = { onThemeModeChange(option) },
-                            )
-                        }
+            SettingsSection(title = stringResource(R.string.settings_appearance)) {
+                Column(modifier = Modifier.selectableGroup()) {
+                    ThemeMode.entries.forEachIndexed { index, option ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        ThemeOption(
+                            option = option,
+                            selected = option == themeMode,
+                            onSelect = { onThemeModeChange(option) },
+                        )
                     }
                 }
-                SettingsSection(title = stringResource(R.string.settings_map)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .toggleable(
-                                value = onlineMapEnabled,
-                                role = Role.Switch,
-                                onValueChange = { enable ->
-                                    if (enable) {
-                                        disclosureTarget = mapProvider.name
-                                    } else {
-                                        onOnlineMapEnabledChange(false)
-                                    }
-                                },
-                            )
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            }
+            SettingsSection(title = stringResource(R.string.settings_map)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .toggleable(
+                            value = onlineMapEnabled,
+                            role = Role.Switch,
+                            onValueChange = { enable ->
+                                if (enable) {
+                                    disclosureTarget = mapProvider.name
+                                } else {
+                                    onOnlineMapEnabledChange(false)
+                                }
+                            },
+                        )
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                stringResource(R.string.settings_online_map),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                stringResource(R.string.settings_online_map_description),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                        Switch(checked = onlineMapEnabled, onCheckedChange = null)
-                    }
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    Text(
-                        text = stringResource(R.string.settings_map_provider),
-                        modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)
-                            .semantics { heading() },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    Column(modifier = Modifier.selectableGroup()) {
-                        MapProvider.entries.forEachIndexed { index, provider ->
-                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                            MapProviderOption(
-                                provider = provider,
-                                selected = provider == mapProvider,
-                                onSelect = {
-                                    if (provider == mapProvider) return@MapProviderOption
-                                    if (onlineMapEnabled && provider == MapProvider.Amap) {
-                                        disclosureTarget = provider.name
-                                    } else {
-                                        onMapProviderChange(provider)
-                                    }
-                                },
-                            )
-                        }
-                    }
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    ApiKeyEntryRow(
-                        provider = mapProvider,
-                        userKey = userApiKeys.forProvider(mapProvider),
-                        onClick = onOpenApiKeySettings,
-                    )
-                    if (mapProvider == MapProvider.Google) {
-                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                         Text(
-                            text = stringResource(R.string.settings_google_placeholder_notice),
-                            modifier = Modifier.padding(16.dp),
+                            stringResource(R.string.settings_online_map),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            stringResource(R.string.settings_online_map_description),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
+                    Switch(checked = onlineMapEnabled, onCheckedChange = null)
                 }
-                if (version != null) {
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                Text(
+                    text = stringResource(R.string.settings_map_provider),
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 4.dp)
+                        .semantics { heading() },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Column(modifier = Modifier.selectableGroup()) {
+                    MapProvider.entries.forEachIndexed { index, provider ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        MapProviderOption(
+                            provider = provider,
+                            selected = provider == mapProvider,
+                            onSelect = {
+                                if (provider == mapProvider) return@MapProviderOption
+                                if (onlineMapEnabled && provider == MapProvider.Amap) {
+                                    disclosureTarget = provider.name
+                                } else {
+                                    onMapProviderChange(provider)
+                                }
+                            },
+                        )
+                    }
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                ApiKeyEntryRow(
+                    provider = mapProvider,
+                    userKey = userApiKeys.forProvider(mapProvider),
+                    onClick = onOpenApiKeySettings,
+                )
+                if (mapProvider == MapProvider.Google) {
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     Text(
-                        text = stringResource(R.string.settings_version, version),
-                        modifier = Modifier.padding(horizontal = 4.dp),
+                        text = stringResource(R.string.settings_google_placeholder_notice),
+                        modifier = Modifier.padding(16.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+            }
+            if (version != null) {
+                Text(
+                    text = stringResource(R.string.settings_version, version),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
     }
 
     val pendingProvider = disclosureTarget?.let(MapProvider::fromName)
     if (pendingProvider != null) {
-        val isAmap = pendingProvider == MapProvider.Amap
+        val (providerTextRes, dataTextRes, privacyUrl, privacyLinkRes) = when (pendingProvider) {
+            MapProvider.Amap -> Quad(
+                R.string.settings_map_disclosure_provider,
+                R.string.settings_map_disclosure_data,
+                "https://lbs.amap.com/pages/privacy/",
+                R.string.settings_map_privacy_link,
+            )
+            MapProvider.Esri -> Quad(
+                R.string.settings_esri_disclosure_provider,
+                R.string.settings_esri_disclosure_data,
+                "https://www.esri.com/en-us/privacy/overview",
+                R.string.settings_esri_privacy_link,
+            )
+            MapProvider.OpenStreetMap -> Quad(
+                R.string.settings_osm_disclosure_provider,
+                R.string.settings_osm_disclosure_data,
+                "https://osmfoundation.org/wiki/Privacy_Policy",
+                R.string.settings_osm_privacy_link,
+            )
+            MapProvider.Google -> Quad(
+                R.string.settings_google_disclosure_provider,
+                R.string.settings_google_disclosure_data,
+                "https://cloud.google.com/maps-platform/terms/",
+                R.string.settings_google_privacy_link,
+            )
+        }
         AlertDialog(
             onDismissRequest = { disclosureTarget = null },
             title = { Text(stringResource(R.string.settings_online_map_allow)) },
@@ -208,32 +258,10 @@ fun SettingsScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        stringResource(
-                            if (isAmap) R.string.settings_map_disclosure_provider
-                            else R.string.settings_google_disclosure_provider,
-                        ),
-                    )
-                    Text(
-                        stringResource(
-                            if (isAmap) R.string.settings_map_disclosure_data
-                            else R.string.settings_google_disclosure_data,
-                        ),
-                    )
-                    TextButton(
-                        onClick = {
-                            uriHandler.openUri(
-                                if (isAmap) "https://lbs.amap.com/pages/privacy/"
-                                else "https://cloud.google.com/maps-platform/terms/",
-                            )
-                        },
-                    ) {
-                        Text(
-                            stringResource(
-                                if (isAmap) R.string.settings_map_privacy_link
-                                else R.string.settings_google_privacy_link,
-                            ),
-                        )
+                    Text(stringResource(providerTextRes))
+                    Text(stringResource(dataTextRes))
+                    TextButton(onClick = { uriHandler.openUri(privacyUrl) }) {
+                        Text(stringResource(privacyLinkRes))
                     }
                 }
             },
@@ -255,6 +283,8 @@ fun SettingsScreen(
     }
 }
 
+private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
 @Composable
 private fun ApiKeyEntryRow(
     provider: MapProvider,
@@ -265,13 +295,15 @@ private fun ApiKeyEntryRow(
     val providerName = stringResource(
         when (provider) {
             MapProvider.Amap -> R.string.settings_map_provider_amap
+            MapProvider.Esri -> R.string.settings_map_provider_esri
+            MapProvider.OpenStreetMap -> R.string.settings_map_provider_osm
             MapProvider.Google -> R.string.settings_map_provider_google
         },
     )
-    val subtitle = if (masked.isNotEmpty()) {
-        stringResource(R.string.settings_api_key_entry_configured, providerName, masked)
-    } else {
-        stringResource(R.string.settings_api_key_entry_empty, providerName)
+    val subtitle = when {
+        !provider.requiresApiKey -> stringResource(R.string.settings_api_key_entry_free_mode, providerName)
+        masked.isNotEmpty() -> stringResource(R.string.settings_api_key_entry_configured, providerName, masked)
+        else -> stringResource(R.string.settings_api_key_entry_empty, providerName)
     }
     Row(
         modifier = Modifier.fillMaxWidth()
@@ -343,6 +375,8 @@ private fun ThemeOption(option: ThemeMode, selected: Boolean, onSelect: () -> Un
 private fun MapProviderOption(provider: MapProvider, selected: Boolean, onSelect: () -> Unit) {
     val (title, description) = when (provider) {
         MapProvider.Amap -> R.string.settings_map_provider_amap to R.string.settings_map_provider_amap_description
+        MapProvider.Esri -> R.string.settings_map_provider_esri to R.string.settings_map_provider_esri_description
+        MapProvider.OpenStreetMap -> R.string.settings_map_provider_osm to R.string.settings_map_provider_osm_description
         MapProvider.Google -> R.string.settings_map_provider_google to R.string.settings_map_provider_google_description
     }
     Row(

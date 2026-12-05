@@ -54,6 +54,14 @@ data class TripPhoto(
 
 data class TripPhotoCount(val tripId: Long, val count: Int)
 
+data class TripPhotoPreview(
+    val tripId: Long,
+    val id: Long,
+    val thumbnailFileName: String,
+    val capturedAtMillis: Long?,
+    val capturedAtText: String?,
+)
+
 @Dao
 abstract class TripPhotoDao {
     @Query(
@@ -63,6 +71,15 @@ abstract class TripPhotoDao {
         """,
     )
     abstract fun observePhotos(tripId: Long): Flow<List<TripPhoto>>
+
+    @Query(
+        """
+        SELECT tripId, id, thumbnailFileName, capturedAtMillis, capturedAtText
+        FROM trip_photos
+        ORDER BY tripId, capturedAtMillis IS NULL, capturedAtMillis, id
+        """,
+    )
+    abstract fun observeTripPreviews(): Flow<List<TripPhotoPreview>>
 
     @Query("SELECT * FROM trip_photos WHERE tripId = :tripId ORDER BY capturedAtMillis IS NULL, capturedAtMillis, id LIMIT 1")
     abstract fun observeCover(tripId: Long): Flow<TripPhoto?>
@@ -108,6 +125,25 @@ abstract class TripPhotoDao {
         require(latitude in -90.0..90.0 && longitude in -180.0..180.0)
         updateManualLocation(tripId, photoId, latitude, longitude)
     }
+
+    @Query("SELECT thumbnailFileName FROM trip_photos WHERE tripId = :tripId AND id IN (:photoIds)")
+    abstract suspend fun findThumbnailNames(tripId: Long, photoIds: List<Long>): List<String>
+
+    @Query("SELECT thumbnailFileName FROM trip_photos WHERE tripId = :tripId")
+    abstract suspend fun findThumbnailNamesByTrip(tripId: Long): List<String>
+
+    @Query("DELETE FROM trip_photos WHERE tripId = :tripId AND id IN (:photoIds)")
+    abstract suspend fun deleteByIds(tripId: Long, photoIds: List<Long>): Int
+
+    @Query(
+        """
+        UPDATE trip_photos
+        SET originalLatitude = NULL, originalLongitude = NULL,
+            manualLatitude = NULL, manualLongitude = NULL
+        WHERE tripId = :tripId AND id IN (:photoIds)
+        """,
+    )
+    abstract suspend fun clearLocationsByIds(tripId: Long, photoIds: List<Long>): Int
 
     @Query(
         """

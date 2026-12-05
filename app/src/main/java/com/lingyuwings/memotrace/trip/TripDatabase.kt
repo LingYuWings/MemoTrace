@@ -35,6 +35,12 @@ interface TripDao {
 
     @Query("UPDATE trips SET captureTimeZoneId = :zone WHERE id = :tripId AND captureTimeZoneId IS NULL")
     suspend fun setCaptureTimeZone(tripId: Long, zone: String)
+
+    @Query("UPDATE trips SET title = :title WHERE id = :tripId")
+    suspend fun rename(tripId: Long, title: String): Int
+
+    @Query("DELETE FROM trips WHERE id = :tripId")
+    suspend fun deleteById(tripId: Long): Int
 }
 
 @Database(entities = [Trip::class, TripPhoto::class, PlaceGroupLabel::class], version = 3)

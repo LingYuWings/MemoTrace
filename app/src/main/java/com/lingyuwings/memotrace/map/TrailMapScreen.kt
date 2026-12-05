@@ -80,6 +80,8 @@ internal fun TrailMapScreen(
     val photosById = remember(photos) { photos.associateBy { it.id } }
     val photoNumbers = remember(photos) { photos.mapIndexed { index, photo -> photo.id to index + 1 }.toMap() }
     var listVisible by rememberSaveable { mutableStateOf(false) }
+    var queryVisible by rememberSaveable { mutableStateOf(false) }
+    var previewRoute by remember { mutableStateOf<PreviewRoute?>(null) }
     var editing by remember { mutableStateOf<PhotoSegment?>(null) }
     var markerPhotos by remember { mutableStateOf(emptyList<Long>()) }
     var mapState by remember(mapProvider, onlineMapEnabled, apiKey, session.online) { mutableStateOf(MapLoadState.Loading) }
@@ -96,10 +98,36 @@ internal fun TrailMapScreen(
 
     Column(modifier.fillMaxSize()) {
         if (hasLocations) {
+            val activePreview = previewRoute
+            if (activePreview != null && useAmap) {
+                val summaryBits = buildList {
+                    add(activePreview.title)
+                    if (activePreview.option.summary.isNotBlank()) add(activePreview.option.summary)
+                    if (activePreview.option.durationSeconds > 0) add(formatRouteDuration(activePreview.option.durationSeconds))
+                }.joinToString(" · ")
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.route_query_previewing, summaryBits),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { previewRoute = null }) {
+                            Text(stringResource(R.string.route_query_clear_preview))
+                        }
+                    }
+                }
+            }
             if (!useAmap) {
                 val bannerText = when {
                     !onlineMapEnabled -> R.string.osm_banner_disabled
                     !session.online -> R.string.osm_banner_offline
+                    mapProvider == MapProvider.Esri -> R.string.osm_banner_esri
+                    mapProvider == MapProvider.OpenStreetMap -> R.string.osm_banner_osm
                     mapProvider == MapProvider.Google -> R.string.osm_banner_google_placeholder
                     else -> R.string.osm_banner_no_key
                 }
@@ -119,6 +147,7 @@ internal fun TrailMapScreen(
                             onGroupClick = handleGroupClick,
                             onSegmentClick = { editing = it },
                             onLoadState = { mapState = it },
+                            previewLines = previewRoute?.option?.lines,
                             focusGroupKey = focusGroupKey,
                             onFocusConsumed = onFocusConsumed,
                             modifier = Modifier.fillMaxSize(),
@@ -129,6 +158,7 @@ internal fun TrailMapScreen(
                         groups = groups,
                         session = session,
                         onlineTilesEnabled = onlineMapEnabled && session.online,
+                        tileSource = mapProvider.effectiveFreeTileSource(),
                         onGroupClick = handleGroupClick,
                         onSegmentClick = { editing = it },
                         focusGroupKey = focusGroupKey,
@@ -158,11 +188,24 @@ internal fun TrailMapScreen(
             }
             MapLegend()
             ExcludedPhotos(session.trail.excludedCount, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            Button(
-                onClick = { listVisible = true },
+            Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(stringResource(R.string.amap_segments))
+                if (groups.size >= 2) {
+                    Button(
+                        onClick = { queryVisible = true },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.route_query_button))
+                    }
+                }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { listVisible = true },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.amap_segments))
+                }
             }
         } else {
             SegmentList(
@@ -177,6 +220,23 @@ internal fun TrailMapScreen(
                         onOpenTimeline = onOpenTimeline,
                     )
                 },
+            )
+        }
+    }
+    if (queryVisible && hasLocations) {
+        ModalBottomSheet(
+            onDismissRequest = { queryVisible = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            RouteQuerySheetContent(
+                groups = groups,
+                session = session,
+                onlineMapEnabled = onlineMapEnabled,
+                mapProvider = mapProvider,
+                apiKey = apiKey,
+                onOpenSettings = onOpenSettings,
+                onPreviewRoute = { previewRoute = it },
+                onDismiss = { queryVisible = false },
             )
         }
     }
@@ -239,6 +299,8 @@ fun RouteSegmentsScreen(
                 MapMessage(R.string.amap_disabled_map, R.string.amap_open_settings, onOpenSettings)
             } else if (mapProvider == MapProvider.Google) {
                 GoogleTrailPlaceholder(keyConfigured = apiKey.isNotBlank(), onOpenSettings = onOpenSettings)
+            } else if (mapProvider.freeTileSource != null) {
+                MapMessage(R.string.free_map_segments_notice, R.string.amap_open_settings, onOpenSettings)
             } else if (apiKey.isBlank()) {
                 MapMessage(R.string.amap_no_key_map, R.string.amap_open_settings, onOpenSettings)
             }
@@ -279,12 +341,28 @@ private fun SegmentList(
             val mode = session.mode(segment)
             val status = session.status(segment)
             val errorCode = session.errorCode(segment)
+            val planned = session.option(segment)
             ListItem(
                 headlineContent = { Text(stringResource(R.string.amap_segment_number, index + 1)) },
                 supportingContent = {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(SegmentLabel(segment, photos, numbers))
                         Text(segmentDetails(segment, mode, status, errorCode))
+                        if (planned != null) {
+                            val planSummary = buildList {
+                                if (planned.summary.isNotBlank()) add(planned.summary)
+                                if (planned.durationSeconds > 0) add(formatRouteDuration(planned.durationSeconds))
+                                if (planned.distanceMeters > 0) add(formatRouteDistance(planned.distanceMeters))
+                                planned.costYuan?.let { add(stringResource(R.string.route_query_cost, it)) }
+                            }.joinToString(" · ")
+                            if (planSummary.isNotBlank()) {
+                                Text(
+                                    text = planSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                         if (status == RouteStatus.Planning) LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                 },
@@ -322,6 +400,48 @@ private fun SegmentEditor(
             Text(stringResource(R.string.amap_choose_mode), style = MaterialTheme.typography.headlineSmall)
             Text(SegmentLabel(segment, photos, numbers), style = MaterialTheme.typography.bodyMedium)
             Text(segmentDetails(segment, saved, status, errorCode), style = MaterialTheme.typography.bodyMedium)
+            val plannedOptions = session.options(segment)
+            val activeOptionIndex = session.selectedOptionIndex(segment)
+            if (plannedOptions.isNotEmpty()) {
+                if (plannedOptions.size > 1) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        plannedOptions.forEachIndexed { idx, opt ->
+                            val chipText = buildList {
+                                add(stringResource(R.string.route_query_plan_index, idx + 1))
+                                if (opt.durationSeconds > 0) add(formatRouteDuration(opt.durationSeconds))
+                            }.joinToString(" ")
+                            androidx.compose.material3.FilterChip(
+                                selected = idx == activeOptionIndex,
+                                onClick = { session.selectOption(segment, idx) },
+                                label = { Text(chipText) },
+                            )
+                        }
+                    }
+                }
+                val currentOption = plannedOptions[activeOptionIndex.coerceIn(0, plannedOptions.lastIndex)]
+                if (currentOption.summary.isNotBlank() || currentOption.steps.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val headerBits = buildList {
+                                if (currentOption.summary.isNotBlank()) add(currentOption.summary)
+                                if (currentOption.durationSeconds > 0) add(formatRouteDuration(currentOption.durationSeconds))
+                                if (currentOption.distanceMeters > 0) add(formatRouteDistance(currentOption.distanceMeters))
+                                currentOption.costYuan?.let { add(stringResource(R.string.route_query_cost, it)) }
+                            }.joinToString(" · ")
+                            if (headerBits.isNotBlank()) {
+                                Text(headerBits, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            }
+                            currentOption.steps.forEach { step ->
+                                Text("• $step", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
             if (status == RouteStatus.Planning) LinearProgressIndicator(Modifier.fillMaxWidth())
             Column(Modifier.selectableGroup()) {
                 RouteMode.entries.forEach { mode ->
@@ -484,7 +604,7 @@ private fun MapLegend() {
                     val intervals = when (style) {
                         TrailLineStyle.Nearby -> floatArrayOf(6.dp.toPx(), 3.dp.toPx())
                         TrailLineStyle.Distant -> floatArrayOf(1.dp.toPx(), 4.dp.toPx())
-                        TrailLineStyle.Reference -> null
+                        TrailLineStyle.Reference, TrailLineStyle.Preview -> null
                     }
                     drawLine(
                         Color(style.argb),
