@@ -70,6 +70,15 @@
     <string name="photo_import_location_restricted">%d 张未读到位置，可能被系统隐藏。授予相册与照片位置权限后从相册重新添加，或手动补填。</string>
 
     <string name="album_title">选择照片</string>
+    <string name="album_all_photos">全部照片</string>
+    <string name="album_other_folder">其他相册</string>
+    <string name="album_choose_sheet_title">选择相册</string>
+    <string name="album_switch_description">切换相册</string>
+    <string name="album_drag_select_hint">点击勾选，长按滑动可连续多选</string>
+    <string name="album_day_select_all">全选</string>
+    <string name="album_day_selected_all">取消全选</string>
+    <string name="album_date_unknown">日期未知</string>
+    <string name="album_folder_empty">该相册中暂无支持的照片</string>
     <string name="album_selected">已选 %d 张</string>
     <string name="album_add">添加</string>
     <string name="album_add_count">添加 %d 张</string>
