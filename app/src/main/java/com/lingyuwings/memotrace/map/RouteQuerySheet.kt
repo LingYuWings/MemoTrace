@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -22,6 +24,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class PreviewRoute(
@@ -48,6 +53,8 @@ internal data class PreviewRoute(
     val mode: RouteMode,
     val option: RouteOption,
 )
+
+private enum class QuerySheetTab { Route, PlaceSearch }
 
 @Composable
 internal fun RouteQuerySheetContent(
@@ -58,58 +65,125 @@ internal fun RouteQuerySheetContent(
     apiKey: String,
     onOpenSettings: () -> Unit,
     onPreviewRoute: (PreviewRoute) -> Unit,
+    onLocateAmapPlace: (AmapPlaceCandidate) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val canQuery = onlineMapEnabled && mapProvider.isImplemented && apiKey.isNotBlank() && session.online
+    val isAmap = mapProvider == MapProvider.Amap
+    var activeTabName by rememberSaveable { mutableStateOf(QuerySheetTab.Route.name) }
+    val activeTab = QuerySheetTab.entries.firstOrNull { it.name == activeTabName } ?: QuerySheetTab.Route
+
     var fromKey by rememberSaveable(groups.map { it.key }) { mutableStateOf(groups.firstOrNull()?.key) }
-    var toKey by rememberSaveable(groups.map { it.key }) { mutableStateOf(groups.getOrNull(1)?.key ?: groups.firstOrNull()?.key) }
+    var toKey by rememberSaveable(groups.map { it.key }) {
+        mutableStateOf(groups.getOrNull(1)?.key ?: groups.firstOrNull()?.key)
+    }
+    var customFromPlace by remember { mutableStateOf<AmapPlaceCandidate?>(null) }
+    var customToPlace by remember { mutableStateOf<AmapPlaceCandidate?>(null) }
     var modeName by rememberSaveable { mutableStateOf(RouteMode.Transit.name) }
     var queryNonce by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<RoutePlanResult?>(null) }
     var selectedPlanIndex by remember { mutableIntStateOf(0) }
 
+    // AMap POI keyword search state
+    var keyword by rememberSaveable { mutableStateOf("") }
+    var searchingPlace by remember { mutableStateOf(false) }
+    var placeSearchResult by remember { mutableStateOf<AmapPlaceSearchResult?>(null) }
+
     val mode = RouteMode.entries.firstOrNull { it.name == modeName } ?: RouteMode.Transit
     val fromGroup = groups.firstOrNull { it.key == fromKey } ?: groups.firstOrNull()
     val toGroup = groups.firstOrNull { it.key == toKey } ?: groups.getOrNull(1) ?: groups.firstOrNull()
 
-    val matchingSegment = remember(fromGroup, toGroup, session.trail.segments) {
+    val effectiveFromLabel = customFromPlace?.name ?: fromGroup?.let { groupDisplayName(it) }
+    val effectiveToLabel = customToPlace?.name ?: toGroup?.let { groupDisplayName(it) }
+    val sameEndpoint = customFromPlace == null && customToPlace == null &&
+        fromGroup != null && toGroup != null && fromGroup.key == toGroup.key
+
+    val matchingSegment = remember(fromGroup, toGroup, customFromPlace, customToPlace, session.trail.segments) {
+        if (customFromPlace != null || customToPlace != null) return@remember null
         if (fromGroup == null || toGroup == null || fromGroup.key == toGroup.key) return@remember null
         val fromIds = fromGroup.photos.mapTo(HashSet()) { it.id }
         val toIds = toGroup.photos.mapTo(HashSet()) { it.id }
         session.trail.segments.firstOrNull { it.fromId in fromIds && it.toId in toIds }
     }
 
-    LaunchedEffect(canQuery, mapProvider, fromGroup?.key, toGroup?.key, mode, apiKey, queryNonce) {
-        if (!canQuery || fromGroup == null || toGroup == null || fromGroup.key == toGroup.key) {
+    LaunchedEffect(
+        canQuery,
+        activeTab,
+        mapProvider,
+        fromGroup?.key,
+        toGroup?.key,
+        customFromPlace,
+        customToPlace,
+        mode,
+        apiKey,
+        queryNonce,
+    ) {
+        if (!canQuery || activeTab != QuerySheetTab.Route || sameEndpoint) {
             loading = false
             result = null
             return@LaunchedEffect
         }
+        val fromWgs = fromGroup?.center
+        val toWgs = toGroup?.center
+        val amapFrom = customFromPlace?.let { AmapEndpoint.FromGcj02(it.gcjLat, it.gcjLon) }
+            ?: fromWgs?.let { AmapEndpoint.FromWgs84(it) }
+        val amapTo = customToPlace?.let { AmapEndpoint.FromGcj02(it.gcjLat, it.gcjLon) }
+            ?: toWgs?.let { AmapEndpoint.FromWgs84(it) }
+
+        if ((isAmap && (amapFrom == null || amapTo == null)) || (!isAmap && (fromWgs == null || toWgs == null))) {
+            loading = false
+            result = null
+            return@LaunchedEffect
+        }
+
         loading = true
         result = null
         selectedPlanIndex = 0
         val planned = withTimeoutOrNull(25_000) {
-            queryProviderRoutes(context, mapProvider, apiKey.trim(), fromGroup.center, toGroup.center, mode)
+            if (isAmap) {
+                queryAmapRoutesByEndpoints(context, apiKey.trim(), amapFrom!!, amapTo!!, mode)
+            } else {
+                queryProviderRoutes(context, mapProvider, apiKey.trim(), fromWgs!!, toWgs!!, mode)
+            }
         } ?: RoutePlanResult.Failed()
         result = planned
         loading = false
     }
 
+    val providerDisplayName = stringResource(
+        when (mapProvider) {
+            MapProvider.Amap -> R.string.settings_map_provider_amap
+            MapProvider.Google -> R.string.settings_map_provider_google
+            MapProvider.Esri -> R.string.settings_map_provider_esri
+            MapProvider.OpenStreetMap -> R.string.settings_map_provider_osm
+        },
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(stringResource(R.string.route_query_title), style = MaterialTheme.typography.headlineSmall)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(stringResource(R.string.route_query_title), style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = stringResource(R.string.route_query_provider_badge, providerDisplayName),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         if (!canQuery) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -137,7 +211,154 @@ internal fun RouteQuerySheetContent(
             return
         }
 
-        if (groups.size < 2 || fromGroup == null || toGroup == null) {
+        // Top mode switch: Route / Transit Query vs Place Keyword Search (AMap POI).
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = activeTab == QuerySheetTab.Route,
+                onClick = { activeTabName = QuerySheetTab.Route.name },
+                label = { Text(stringResource(R.string.route_query_tab_route)) },
+            )
+            FilterChip(
+                selected = activeTab == QuerySheetTab.PlaceSearch,
+                onClick = { activeTabName = QuerySheetTab.PlaceSearch.name },
+                label = { Text(stringResource(R.string.route_query_tab_place)) },
+            )
+        }
+
+        if (activeTab == QuerySheetTab.PlaceSearch) {
+            if (!isAmap) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.place_search_amap_only),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
+                return
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = keyword,
+                    onValueChange = { keyword = it },
+                    label = { Text(stringResource(R.string.place_search_label)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    enabled = !searchingPlace && keyword.trim().isNotEmpty(),
+                    onClick = {
+                        searchingPlace = true
+                        placeSearchResult = null
+                        scope.launch {
+                            placeSearchResult = withTimeoutOrNull(15_000) {
+                                searchAmapPlaces(context, apiKey.trim(), keyword, groups.firstOrNull()?.center)
+                            } ?: AmapPlaceSearchResult.Error(null)
+                            searchingPlace = false
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.place_search_button))
+                }
+            }
+
+            if (searchingPlace) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+
+            when (val searchRes = placeSearchResult) {
+                is AmapPlaceSearchResult.Error -> QueryErrorBox(
+                    R.string.amap_route_failed,
+                    searchRes.errorCode,
+                ) {
+                    searchingPlace = true
+                    scope.launch {
+                        placeSearchResult = withTimeoutOrNull(15_000) {
+                            searchAmapPlaces(context, apiKey.trim(), keyword, groups.firstOrNull()?.center)
+                        } ?: AmapPlaceSearchResult.Error(null)
+                        searchingPlace = false
+                    }
+                }
+
+                is AmapPlaceSearchResult.Success -> {
+                    if (searchRes.items.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.place_search_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        searchRes.items.forEach { place ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = place.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    if (place.address.isNotBlank()) {
+                                        Text(
+                                            text = place.address,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                onLocateAmapPlace(place)
+                                                onDismiss()
+                                            },
+                                        ) {
+                                            Text(stringResource(R.string.place_search_locate))
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                customToPlace = place
+                                                activeTabName = QuerySheetTab.Route.name
+                                                queryNonce++
+                                            },
+                                        ) {
+                                            Text(stringResource(R.string.place_search_set_to))
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                customFromPlace = place
+                                                activeTabName = QuerySheetTab.Route.name
+                                                queryNonce++
+                                            },
+                                        ) {
+                                            Text(stringResource(R.string.place_search_set_from))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                null -> Unit
+            }
+            return
+        }
+
+        // Route / Transit Query tab
+        if (groups.isEmpty() && (customFromPlace == null || customToPlace == null)) {
             Text(
                 stringResource(R.string.route_query_need_two_groups),
                 style = MaterialTheme.typography.bodyMedium,
@@ -146,59 +367,68 @@ internal fun RouteQuerySheetContent(
             return
         }
 
-        // Start & end place group selectors + swap action.
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.large,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                GroupDropdownRow(
+                EndpointDropdownRow(
                     label = stringResource(R.string.route_query_from),
-                    selected = fromGroup,
+                    displayText = effectiveFromLabel ?: stringResource(R.string.route_query_custom_point_tag),
                     groups = groups,
-                    onSelect = { fromKey = it.key },
+                    onSelectGroup = {
+                        customFromPlace = null
+                        fromKey = it.key
+                    },
                 )
                 HorizontalDivider()
-                GroupDropdownRow(
+                EndpointDropdownRow(
                     label = stringResource(R.string.route_query_to),
-                    selected = toGroup,
+                    displayText = effectiveToLabel ?: stringResource(R.string.route_query_custom_point_tag),
                     groups = groups,
-                    onSelect = { toKey = it.key },
+                    onSelectGroup = {
+                        customToPlace = null
+                        toKey = it.key
+                    },
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(
                         onClick = {
-                            val prevFrom = fromKey
+                            val prevKey = fromKey
+                            val prevCustom = customFromPlace
                             fromKey = toKey
-                            toKey = prevFrom
+                            customFromPlace = customToPlace
+                            toKey = prevKey
+                            customToPlace = prevCustom
                         },
                     ) {
                         Text(stringResource(R.string.route_query_swap))
                     }
-                    TextButton(onClick = { queryNonce++ }, enabled = !loading) {
+                    TextButton(
+                        enabled = !loading && !sameEndpoint,
+                        onClick = { queryNonce++ },
+                    ) {
                         Text(stringResource(R.string.route_query_refresh))
                     }
                 }
             }
         }
 
-        // Travel mode chips (Transit first for quick bus/subway lookup).
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(RouteMode.Transit, RouteMode.Drive, RouteMode.Cycle, RouteMode.Walk).forEach { item ->
+            listOf(RouteMode.Transit, RouteMode.Drive, RouteMode.Walk, RouteMode.Cycle).forEach { candidate ->
                 FilterChip(
-                    selected = mode == item,
-                    onClick = { modeName = item.name },
-                    label = { Text(stringResource(item.label)) },
+                    selected = mode == candidate,
+                    onClick = { modeName = candidate.name },
+                    label = { Text(stringResource(candidate.label)) },
                 )
             }
         }
 
-        if (fromGroup.key == toGroup.key) {
+        if (sameEndpoint) {
             Text(
                 stringResource(R.string.route_query_same_endpoint),
                 style = MaterialTheme.typography.bodyMedium,
@@ -214,38 +444,32 @@ internal fun RouteQuerySheetContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            return
         }
 
-        val currentResult = result
-        when (currentResult) {
+        when (val currentResult = result) {
             is RoutePlanResult.Success -> {
                 val options = currentResult.options
                 val activeIndex = selectedPlanIndex.coerceIn(0, options.lastIndex)
                 val activeOption = options[activeIndex]
-                val fromName = groupDisplayName(fromGroup)
-                val toName = groupDisplayName(toGroup)
-
-                options.forEachIndexed { idx, option ->
+                options.forEachIndexed { idx, opt ->
                     RouteOptionCard(
                         index = idx,
                         total = options.size,
                         mode = mode,
-                        option = option,
+                        option = opt,
                         selected = idx == activeIndex,
                         onSelect = { selectedPlanIndex = idx },
                     )
                 }
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                val fromTitle = effectiveFromLabel.orEmpty()
+                val toTitle = effectiveToLabel.orEmpty()
+                val routeTitle = stringResource(R.string.amap_endpoints, fromTitle, toTitle)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
                             onPreviewRoute(
                                 PreviewRoute(
-                                    title = "$fromName → $toName",
+                                    title = routeTitle,
                                     mode = mode,
                                     option = activeOption,
                                 ),
@@ -280,19 +504,20 @@ internal fun RouteQuerySheetContent(
 }
 
 @Composable
-private fun GroupDropdownRow(
+private fun EndpointDropdownRow(
     label: String,
-    selected: PhotoPlaceGroup,
+    displayText: String,
     groups: List<PhotoPlaceGroup>,
-    onSelect: (PhotoPlaceGroup) -> Unit,
+    onSelectGroup: (PhotoPlaceGroup) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = true }
-                .padding(horizontal = 4.dp, vertical = 6.dp),
+                .heightIn(min = 48.dp)
+                .clickable(enabled = groups.isNotEmpty()) { expanded = true }
+                .padding(horizontal = 4.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -302,17 +527,19 @@ private fun GroupDropdownRow(
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = groupDisplayName(selected),
+                text = displayText,
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = stringResource(R.string.route_query_change),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            if (groups.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.route_query_change),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             groups.forEach { group ->
@@ -320,7 +547,7 @@ private fun GroupDropdownRow(
                     text = { Text(groupDisplayName(group)) },
                     onClick = {
                         expanded = false
-                        onSelect(group)
+                        onSelectGroup(group)
                     },
                 )
             }
@@ -340,7 +567,7 @@ private fun RouteOptionCard(
     Card(
         onClick = onSelect,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         colors = CardDefaults.cardColors(
             containerColor = if (selected) {
@@ -391,7 +618,7 @@ private fun RouteOptionCard(
 private fun QueryErrorBox(messageRes: Int, errorCode: Int?, onRetry: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(

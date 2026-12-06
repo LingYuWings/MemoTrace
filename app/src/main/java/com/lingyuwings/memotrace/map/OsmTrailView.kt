@@ -18,9 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -110,6 +110,7 @@ internal fun OsmTrailView(
     googleTileSession: GoogleTileSession? = null,
     previewLines: List<List<RoutePoint>>? = null,
     playbackFrame: TrailPlaybackFrame? = null,
+    cameraCommand: MapCameraCommand? = null,
     focusGroupKey: String? = null,
     onFocusConsumed: () -> Unit = {},
 ) {
@@ -160,6 +161,33 @@ internal fun OsmTrailView(
                     cameraInitialized = true
                 }
                 onFocusConsumed()
+            }
+        }
+
+        LaunchedEffect(cameraCommand?.nonce) {
+            val cmd = cameraCommand ?: return@LaunchedEffect
+            when (cmd.action) {
+                MapCameraAction.ZoomIn -> zoom = (zoom + 1.0).coerceAtMost(OSM_MAX_ZOOM)
+                MapCameraAction.ZoomOut -> zoom = (zoom - 1.0).coerceAtLeast(OSM_MIN_ZOOM)
+                MapCameraAction.FitAll -> {
+                    if (groups.isNotEmpty() && widthPx > 1.0 && heightPx > 1.0) {
+                        val target = computeFitCamera(
+                            points = groups.map { it.center },
+                            viewportWidthPx = widthPx,
+                            viewportHeightPx = heightPx,
+                            paddingPx = 76.0 * density,
+                            minZoom = OSM_MIN_ZOOM,
+                            maxZoom = 16.5,
+                            tileSize = tileSizePx,
+                        )
+                        center = target.center
+                        zoom = target.zoom
+                    }
+                }
+                is MapCameraAction.FocusGcj02 -> {
+                    center = Wgs84(cmd.action.latitude, cmd.action.longitude)
+                    zoom = maxOf(zoom, 16.0).coerceAtMost(OSM_MAX_ZOOM)
+                }
             }
         }
 
@@ -517,42 +545,6 @@ internal fun OsmTrailView(
             }
         }
 
-        // Accessible zoom & fit controls.
-        Column(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MapControlButton(
-                text = "+",
-                description = stringResource(R.string.map_zoom_in),
-                onClick = { zoom = (zoom + 1.0).coerceAtMost(OSM_MAX_ZOOM) },
-            )
-            MapControlButton(
-                text = "−",
-                description = stringResource(R.string.map_zoom_out),
-                onClick = { zoom = (zoom - 1.0).coerceAtLeast(OSM_MIN_ZOOM) },
-            )
-            MapControlButton(
-                text = stringResource(R.string.map_fit_bounds_short),
-                description = stringResource(R.string.map_fit_bounds),
-                onClick = {
-                    if (groups.isNotEmpty()) {
-                        val target = computeFitCamera(
-                            points = groups.map { it.center },
-                            viewportWidthPx = widthPx,
-                            viewportHeightPx = heightPx,
-                            paddingPx = 76.0 * density,
-                            minZoom = OSM_MIN_ZOOM,
-                            maxZoom = 16.5,
-                            tileSize = tileSizePx,
-                        )
-                        center = target.center
-                        zoom = target.zoom
-                    }
-                },
-            )
-        }
-
         // Attribution / offline badge in bottom-start.
         Surface(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
@@ -605,27 +597,27 @@ private fun MapClusterMarkerCard(
                     modifier = Modifier
                         .offset(x = 4.dp, y = (-4).dp)
                         .size(50.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(MaterialTheme.shapes.medium)
                         .background(MaterialTheme.colorScheme.secondaryContainer)
-                        .border(2.dp, MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)),
+                        .border(2.dp, MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium),
                 )
             }
             Box(
                 modifier = Modifier
                     .size(52.dp)
-                    .shadow(4.dp, RoundedCornerShape(12.dp))
-                    .clip(RoundedCornerShape(12.dp))
+                    .shadow(4.dp, MaterialTheme.shapes.medium)
+                    .clip(MaterialTheme.shapes.medium)
                     .background(MaterialTheme.colorScheme.surface)
                     .border(
                         width = 2.5.dp,
                         color = if (cluster.isCluster) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                     ),
             ) {
                 PhotoThumbnail(
                     photo = cluster.coverPhoto,
                     modifier = Modifier.fillMaxSize(),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.small,
                 )
             }
             val badgeText = if (cluster.isCluster) {
@@ -678,17 +670,20 @@ private fun MapClusterMarkerCard(
 }
 
 @Composable
-private fun MapControlButton(text: String, description: String, onClick: () -> Unit) {
+internal fun MapControlButton(text: String, description: String, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 3.dp,
         modifier = Modifier
-            .size(48.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .semantics { contentDescription = description },
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
     }

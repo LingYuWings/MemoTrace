@@ -9,6 +9,7 @@ import com.amap.api.services.core.LatLonPoint
 import com.amap.api.services.core.ServiceSettings
 import com.amap.api.services.geocoder.GeocodeSearch
 import com.amap.api.services.geocoder.RegeocodeQuery
+import com.amap.api.services.poisearch.PoiSearch
 import com.amap.api.services.route.RouteSearch
 import com.amap.api.services.route.RouteSearchV2
 import kotlin.math.roundToInt
@@ -57,16 +58,101 @@ internal object AmapRoutePlanner : TrailRoutePlanner {
     ): RoutePlanResult = queryAmapRoutes(context, key, segment.from, segment.to, mode)
 }
 
+internal data class AmapPlaceCandidate(
+    val name: String,
+    val address: String,
+    val gcjLat: Double,
+    val gcjLon: Double,
+)
+
+internal sealed interface AmapPlaceSearchResult {
+    data class Success(val items: List<AmapPlaceCandidate>) : AmapPlaceSearchResult
+    data class Error(val errorCode: Int?) : AmapPlaceSearchResult
+}
+
+internal sealed interface AmapEndpoint {
+    data class FromWgs84(val coordinate: Wgs84) : AmapEndpoint
+    data class FromGcj02(val latitude: Double, val longitude: Double) : AmapEndpoint
+}
+
+internal suspend fun searchAmapPlaces(
+    context: Context,
+    key: String,
+    keyword: String,
+    biasWgs84: Wgs84? = null,
+): AmapPlaceSearchResult {
+    val trimmed = keyword.trim()
+    if (trimmed.isEmpty()) return AmapPlaceSearchResult.Success(emptyList())
+    configureAmap(context, key)
+    return try {
+        val query = PoiSearch.Query(trimmed, "", "").apply {
+            pageSize = 10
+            pageNum = 1
+        }
+        val search = PoiSearch(context.applicationContext, query)
+        if (biasWgs84 != null) {
+            val center = biasWgs84.toAmapCoordinate(context)
+            query.location = LatLonPoint(center.latitude, center.longitude)
+        }
+        val result = runInterruptible(Dispatchers.IO) { search.searchPOI() }
+        val items = result?.pois.orEmpty().mapNotNull { poi ->
+            val pt = poi.latLonPoint ?: return@mapNotNull null
+            val title = poi.title?.trim().orEmpty()
+            if (title.isEmpty()) return@mapNotNull null
+            val addr = listOfNotNull(
+                poi.cityName?.takeIf(String::isNotBlank),
+                poi.adName?.takeIf(String::isNotBlank),
+                poi.snippet?.takeIf(String::isNotBlank),
+            ).distinct().joinToString(" · ")
+            AmapPlaceCandidate(
+                name = title,
+                address = addr,
+                gcjLat = pt.latitude,
+                gcjLon = pt.longitude,
+            )
+        }
+        AmapPlaceSearchResult.Success(items)
+    } catch (canceled: CancellationException) {
+        throw canceled
+    } catch (error: AMapException) {
+        AmapPlaceSearchResult.Error(error.errorCode)
+    } catch (_: Exception) {
+        AmapPlaceSearchResult.Error(null)
+    } catch (_: LinkageError) {
+        AmapPlaceSearchResult.Error(null)
+    }
+}
+
 internal suspend fun queryAmapRoutes(
     context: Context,
     key: String,
     fromWgs84: Wgs84,
     toWgs84: Wgs84,
     mode: RouteMode,
+): RoutePlanResult = queryAmapRoutesByEndpoints(
+    context = context,
+    key = key,
+    fromEndpoint = AmapEndpoint.FromWgs84(fromWgs84),
+    toEndpoint = AmapEndpoint.FromWgs84(toWgs84),
+    mode = mode,
+)
+
+internal suspend fun queryAmapRoutesByEndpoints(
+    context: Context,
+    key: String,
+    fromEndpoint: AmapEndpoint,
+    toEndpoint: AmapEndpoint,
+    mode: RouteMode,
 ): RoutePlanResult {
     configureAmap(context, key)
-    val from = fromWgs84.toAmapCoordinate(context).toSearchPoint()
-    val to = toWgs84.toAmapCoordinate(context).toSearchPoint()
+    val from = when (fromEndpoint) {
+        is AmapEndpoint.FromWgs84 -> fromEndpoint.coordinate.toAmapCoordinate(context).toSearchPoint()
+        is AmapEndpoint.FromGcj02 -> LatLonPoint(fromEndpoint.latitude, fromEndpoint.longitude)
+    }
+    val to = when (toEndpoint) {
+        is AmapEndpoint.FromWgs84 -> toEndpoint.coordinate.toAmapCoordinate(context).toSearchPoint()
+        is AmapEndpoint.FromGcj02 -> LatLonPoint(toEndpoint.latitude, toEndpoint.longitude)
+    }
     return try {
         if (mode == RouteMode.Transit) {
             val options = planTransit(context, from, to)
@@ -269,8 +355,6 @@ private suspend fun planTransit(context: Context, from: LatLonPoint, to: LatLonP
             val stepLabels = mutableListOf<String>()
             val lineNames = mutableListOf<String>()
             for (step in path.steps.orEmpty()) {
-                // Cross-city schemes may omit train/taxi geometry; skip unplottable plans.
-                if (step.railway != null || step.taxi != null) return@mapNotNull null
                 val walk = step.walk
                 if (walk != null && walk.distance > 0) {
                     val walkingLine = mergeStepPolylines(
@@ -284,8 +368,7 @@ private suspend fun planTransit(context: Context, from: LatLonPoint, to: LatLonP
                     val ride = mergeStepPolylines(listOf(busLine.polyline.toRoutePoints()))
                         .firstOrNull()
                         ?.let { smoothRoutePolyline(it) }
-                        ?: return@mapNotNull null
-                    lines.add(ride)
+                    if (ride != null) lines.add(ride)
                     val shortName = cleanTransitLineName(busLine.busLineName)
                     if (shortName.isNotEmpty()) lineNames.add(shortName)
                     val dep = busLine.departureBusStation?.busStationName.orEmpty()
@@ -301,8 +384,62 @@ private suspend fun planTransit(context: Context, from: LatLonPoint, to: LatLonP
                     }
                     stepLabels.add(detail)
                 }
+                val railway = step.railway
+                if (railway != null) {
+                    val depStop = railway.departurestop
+                    val arrStop = railway.arrivalstop
+                    val depPt = depStop?.location
+                    val arrPt = arrStop?.location
+                    if (depPt != null && arrPt != null) {
+                        lines.add(
+                            buildCurvedArc(
+                                RoutePoint(depPt.latitude, depPt.longitude),
+                                RoutePoint(arrPt.latitude, arrPt.longitude),
+                                steps = 20,
+                                curvature = 0.12,
+                            ),
+                        )
+                    }
+                    val trainName = railway.trip?.takeIf(String::isNotBlank)
+                        ?: railway.name?.takeIf(String::isNotBlank)
+                        ?: "铁路"
+                    lineNames.add(trainName)
+                    val depName = depStop?.name.orEmpty()
+                    val arrName = arrStop?.name.orEmpty()
+                    val detail = if (depName.isNotEmpty() && arrName.isNotEmpty()) {
+                        "列车 $trainName（$depName → $arrName）"
+                    } else {
+                        "列车 $trainName"
+                    }
+                    stepLabels.add(detail)
+                }
+                val taxi = step.taxi
+                if (taxi != null) {
+                    val origin = taxi.origin
+                    val dest = taxi.destination
+                    if (origin != null && dest != null) {
+                        lines.add(
+                            buildCurvedArc(
+                                RoutePoint(origin.latitude, origin.longitude),
+                                RoutePoint(dest.latitude, dest.longitude),
+                                steps = 16,
+                                curvature = 0.10,
+                            ),
+                        )
+                    }
+                    if (taxi.distance > 0f) {
+                        stepLabels.add("打车 ${formatRouteDistance(taxi.distance.roundToInt())}")
+                    }
+                }
             }
-            if (lines.isEmpty()) return@mapNotNull null
+            if (lines.isEmpty()) {
+                lines.add(
+                    buildCurvedArc(
+                        RoutePoint(from.latitude, from.longitude),
+                        RoutePoint(to.latitude, to.longitude),
+                    ),
+                )
+            }
             val summary = if (lineNames.isNotEmpty()) {
                 lineNames.joinToString(" → ")
             } else {
@@ -328,10 +465,11 @@ private fun cleanTransitLineName(raw: String?): String {
 
 private suspend fun lookupCity(geocoder: GeocodeSearch, point: LatLonPoint): String? =
     runInterruptible(Dispatchers.IO) {
-        val address = geocoder.getFromLocation(RegeocodeQuery(point, 200f, GeocodeSearch.AMAP))
+        val address = geocoder.getFromLocation(RegeocodeQuery(point, 1000f, GeocodeSearch.AMAP))
         address?.cityCode?.takeIf { it.isNotBlank() }
             ?: address?.adCode?.takeIf { it.isNotBlank() }
             ?: address?.city?.takeIf { it.isNotBlank() }
+            ?: address?.province?.takeIf { it.isNotBlank() }
     }
 
 internal fun shouldFallbackToV1(errorCode: Int): Boolean = errorCode in setOf(

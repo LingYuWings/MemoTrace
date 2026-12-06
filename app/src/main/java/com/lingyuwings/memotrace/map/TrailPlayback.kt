@@ -80,10 +80,22 @@ internal fun slicePolyline(points: List<RoutePoint>, fraction: Float): List<Rout
     return result
 }
 
+internal fun adaptiveLegDurationMs(legCount: Int): Long = when {
+    legCount <= 6 -> 1_450L
+    legCount >= 18 -> 700L
+    else -> 1_450L - (legCount - 6) * 62L
+}
+
+internal fun adaptivePauseBetweenLegsMs(legCount: Int): Long = when {
+    legCount <= 8 -> 240L
+    legCount >= 18 -> 120L
+    else -> 180L
+}
+
 internal fun totalPlaybackDurationMs(
     legCount: Int,
-    legDurationMs: Long = 1_500L,
-    pauseBetweenLegsMs: Long = 260L,
+    legDurationMs: Long = adaptiveLegDurationMs(legCount),
+    pauseBetweenLegsMs: Long = adaptivePauseBetweenLegsMs(legCount),
 ): Long {
     if (legCount <= 0) return 0L
     return legCount * legDurationMs + (legCount - 1) * pauseBetweenLegsMs
@@ -92,8 +104,8 @@ internal fun totalPlaybackDurationMs(
 internal fun samplePlaybackFrame(
     legs: List<PlaybackLeg>,
     elapsedMs: Long,
-    legDurationMs: Long = 1_500L,
-    pauseBetweenLegsMs: Long = 260L,
+    legDurationMs: Long = adaptiveLegDurationMs(legs.size),
+    pauseBetweenLegsMs: Long = adaptivePauseBetweenLegsMs(legs.size),
 ): TrailPlaybackFrame? {
     if (legs.isEmpty()) return null
     val totalMs = totalPlaybackDurationMs(legs.size, legDurationMs, pauseBetweenLegsMs).coerceAtLeast(1L)

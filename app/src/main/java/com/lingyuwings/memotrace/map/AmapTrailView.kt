@@ -4,19 +4,26 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
+import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCompositionContext
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -57,20 +64,40 @@ internal fun AmapTrailView(
     modifier: Modifier = Modifier,
     previewLines: List<List<RoutePoint>>? = null,
     playbackFrame: TrailPlaybackFrame? = null,
+    cameraCommand: MapCameraCommand? = null,
     focusGroupKey: String? = null,
     onFocusConsumed: () -> Unit = {},
+    bottomEndOverlay: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val parentComposition = rememberCompositionContext()
     val currentGroupClick by rememberUpdatedState(onGroupClick)
     val currentSegmentClick by rememberUpdatedState(onSegmentClick)
     val currentLoadState by rememberUpdatedState(onLoadState)
+    val overlayState = remember { mutableStateOf(bottomEndOverlay) }
+    overlayState.value = bottomEndOverlay
+
     var state by remember { mutableStateOf(MapLoadState.Loading) }
-    val dark = isSystemInDarkTheme()
+    val colorScheme = MaterialTheme.colorScheme
+    val dark = colorScheme.surface.luminance() < 0.5f
+    val markerPalette = remember(colorScheme) {
+        MarkerPalette(
+            frameColor = colorScheme.surface.toArgb(),
+            textColor = colorScheme.onSurface.toArgb(),
+            pillBgColor = colorScheme.surface.copy(alpha = 0.92f).toArgb(),
+            primaryColor = colorScheme.primary.toArgb(),
+            onPrimaryColor = colorScheme.onPrimary.toArgb(),
+            clusterBackColor = colorScheme.secondaryContainer.toArgb(),
+            placeholderColor = colorScheme.surfaceVariant.toArgb(),
+        )
+    }
     val view = remember(context, apiKey) {
         AmapTrailController(
-            context,
-            apiKey,
+            context = context,
+            key = apiKey,
+            parentComposition = parentComposition,
+            overlayState = overlayState,
             onGroup = { currentGroupClick(it) },
             onSegment = { currentSegmentClick(it) },
             onLoad = { state = it },
@@ -81,7 +108,7 @@ internal fun AmapTrailView(
         factory = { view.create() },
         modifier = modifier,
         update = {
-            view.draw(groups, segments, previewLines, dark)
+            view.draw(groups, segments, previewLines, dark, markerPalette)
             view.updatePlayback(playbackFrame)
         },
     )
@@ -89,6 +116,12 @@ internal fun AmapTrailView(
         if (focusGroupKey != null && state == MapLoadState.Ready) {
             groups.firstOrNull { it.key == focusGroupKey }?.let { view.focusOn(it) }
             onFocusConsumed()
+        }
+    }
+    LaunchedEffect(cameraCommand?.nonce, state) {
+        val cmd = cameraCommand ?: return@LaunchedEffect
+        if (state == MapLoadState.Ready) {
+            view.handleCameraCommand(cmd.action)
         }
     }
     DisposableEffect(lifecycle, view) {
@@ -118,17 +151,21 @@ internal fun AmapTrailView(
 private class AmapTrailController(
     private val context: Context,
     private val key: String,
+    private val parentComposition: CompositionContext,
+    private val overlayState: androidx.compose.runtime.State<(@Composable () -> Unit)?>,
     private val onGroup: (PhotoPlaceGroup) -> Unit,
     private val onSegment: (PhotoSegment) -> Unit,
     private val onLoad: (MapLoadState) -> Unit,
 ) {
     private val density = context.resources.displayMetrics.density
     private var mapView: TextureMapView? = null
+    private var overlayView: ComposeView? = null
     private var map: AMap? = null
     private var resumed = false
     private var loaded = false
     private var cameraFitted = false
     private var dark: Boolean? = null
+    private var markerPalette: MarkerPalette? = null
     private var currentZoom = 14.0
     private var lastClusteredZoom = Double.NaN
     private var groups = emptyList<PhotoPlaceGroup>()
@@ -143,8 +180,9 @@ private class AmapTrailController(
     private var playbackActivePolyline: Polyline? = null
     private var playbackHeadMarker: Marker? = null
     private var playbackHeadIcon: BitmapDescriptor? = null
+    private var searchedPlaceMarker: Marker? = null
     private var playbackActive = false
-    private var lastPlaybackLegIndex = -1
+    private var playbackCameraTarget: LatLng? = null
     private var lastPlaybackFinished = false
 
     fun create(): View {
@@ -191,7 +229,33 @@ private class AmapTrailController(
                 redrawOverlays()
                 onLoad(MapLoadState.Ready)
             }
-            container.addView(view, FrameLayout.LayoutParams(-1, -1))
+            container.addView(
+                view,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ),
+            )
+            // Native ComposeView child strictly above TextureMapView inside the same FrameLayout
+            // guarantees controls are never occluded by AndroidView/TextureView hardware layering.
+            val overlay = ComposeView(context).apply {
+                setParentCompositionContext(parentComposition)
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+                elevation = 12f * density
+                translationZ = 12f * density
+                setContent {
+                    overlayState.value?.invoke()
+                }
+            }
+            overlayView = overlay
+            container.addView(
+                overlay,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.END,
+                ),
+            )
         } catch (_: Exception) {
             destroy()
             onLoad(MapLoadState.Failed)
@@ -207,15 +271,18 @@ private class AmapTrailController(
         newSegments: Map<PhotoSegment, List<List<RoutePoint>>?>,
         newPreviewLines: List<List<RoutePoint>>?,
         useDarkMap: Boolean,
+        newMarkerPalette: MarkerPalette,
     ) {
         val map = map ?: return
         try {
             val themeChanged = dark != useDarkMap
+            val paletteChanged = markerPalette != newMarkerPalette
             if (themeChanged) {
                 map.mapType = if (useDarkMap) AMap.MAP_TYPE_NIGHT else AMap.MAP_TYPE_NORMAL
                 dark = useDarkMap
             }
-            if (!themeChanged && newGroups == groups && newSegments == segments && newPreviewLines == previewLines) return
+            markerPalette = newMarkerPalette
+            if (!themeChanged && !paletteChanged && newGroups == groups && newSegments == segments && newPreviewLines == previewLines) return
             val allPoints = buildSet {
                 newGroups.forEach { add(it.center) }
                 newSegments.keys.forEach {
@@ -247,14 +314,12 @@ private class AmapTrailController(
             if (playbackActive) {
                 clearPlaybackOverlays()
                 playbackActive = false
-                lastPlaybackLegIndex = -1
+                playbackCameraTarget = null
                 lastPlaybackFinished = false
             }
             return
         }
         playbackActive = true
-        // Convert WGS84 coordinates to GCJ-02 only if they aren't already AMap planned coordinates.
-        // Note: TrailMapScreen passes playback legs in the active map's coordinate system.
         val completed = frame.completedLines
         while (playbackCompletedPolylines.size > completed.size) {
             playbackCompletedPolylines.removeAt(playbackCompletedPolylines.lastIndex).remove()
@@ -310,18 +375,21 @@ private class AmapTrailController(
                 )
             }
             if (!frame.finished) {
-                // Smoothly pan camera to follow each leg transition without fighting touch/frame rate.
-                if (lastPlaybackLegIndex != frame.currentLegIndex) {
-                    lastPlaybackLegIndex = frame.currentLegIndex
-                    map.animateCamera(CameraUpdateFactory.newLatLng(head), 420L, null)
-                } else {
-                    map.moveCamera(CameraUpdateFactory.newLatLng(head))
-                }
+                // Smoothly spring-damp the camera toward the moving playback head at 60fps.
+                val prev = playbackCameraTarget ?: map.cameraPosition?.target ?: head
+                val blend = 0.16
+                val nextTarget = LatLng(
+                    prev.latitude + (head.latitude - prev.latitude) * blend,
+                    prev.longitude + (head.longitude - prev.longitude) * blend,
+                )
+                playbackCameraTarget = nextTarget
+                map.moveCamera(CameraUpdateFactory.newLatLng(nextTarget))
             }
         }
 
         if (frame.finished && !lastPlaybackFinished) {
             lastPlaybackFinished = true
+            playbackCameraTarget = null
             fitAllGroupsAnimated()
         } else if (!frame.finished) {
             lastPlaybackFinished = false
@@ -353,10 +421,34 @@ private class AmapTrailController(
         return BitmapDescriptorFactory.fromBitmap(bitmap)
     }
 
+    fun handleCameraCommand(action: MapCameraAction) {
+        val map = map ?: return
+        when (action) {
+            MapCameraAction.ZoomIn -> map.animateCamera(CameraUpdateFactory.zoomIn())
+            MapCameraAction.ZoomOut -> map.animateCamera(CameraUpdateFactory.zoomOut())
+            MapCameraAction.FitAll -> fitAllGroupsAnimated()
+            is MapCameraAction.FocusGcj02 -> {
+                val target = LatLng(action.latitude, action.longitude)
+                searchedPlaceMarker?.remove()
+                searchedPlaceMarker = map.addMarker(
+                    MarkerOptions()
+                        .position(target)
+                        .title(action.label)
+                        .zIndex(7f),
+                )?.also { it.showInfoWindow() }
+                map.animateCamera(CameraUpdateFactory.newLatLngZoom(target, 16f))
+            }
+        }
+    }
+
     private fun fitAllGroupsAnimated() {
         val map = map ?: return
         val points = groups.mapNotNull { mapCoordinates[it.center] }.distinct()
-        if (points.size < 2) return
+        if (points.isEmpty()) return
+        if (points.size == 1) {
+            map.animateCamera(CameraUpdateFactory.newLatLngZoom(points.single(), 15f))
+            return
+        }
         val bounds = LatLngBounds.builder()
         points.forEach(bounds::include)
         map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), (64 * density).toInt()))
@@ -394,8 +486,9 @@ private class AmapTrailController(
 
     private fun redrawOverlays() {
         val map = map ?: return
-        val useDark = dark ?: false
+        val activePalette = markerPalette ?: return
         clearPlaybackOverlays()
+        searchedPlaceMarker = null
         map.clear()
         clusterByMarkerId.clear()
         polylineIds.clear()
@@ -464,7 +557,7 @@ private class AmapTrailController(
         lastClusteredZoom = currentZoom
         for (cluster in clusters) {
             val coord = mapCoordinates[cluster.center] ?: cluster.center.toAmapCoordinate(context)
-            val iconBitmap = createGroupMarkerBitmap(context, cluster, useDark)
+            val iconBitmap = createGroupMarkerBitmap(context, cluster, activePalette)
             val marker = map.addMarker(
                 MarkerOptions()
                     .position(coord)
@@ -492,6 +585,8 @@ private class AmapTrailController(
     fun destroy() {
         pause()
         clearPlaybackOverlays()
+        overlayView?.disposeComposition()
+        overlayView = null
         val view = mapView
         mapView = null
         map = null

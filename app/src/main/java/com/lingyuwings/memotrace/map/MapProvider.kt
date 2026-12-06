@@ -94,6 +94,18 @@ fun maskMapApiKey(key: String): String {
 /** Provider-neutral geographic coordinate in the active provider's map coordinate system. */
 data class RoutePoint(val latitude: Double, val longitude: Double)
 
+internal sealed interface MapCameraAction {
+    data object ZoomIn : MapCameraAction
+    data object ZoomOut : MapCameraAction
+    data object FitAll : MapCameraAction
+    data class FocusGcj02(val latitude: Double, val longitude: Double, val label: String) : MapCameraAction
+}
+
+internal data class MapCameraCommand(
+    val action: MapCameraAction,
+    val nonce: Int,
+)
+
 /** One candidate route/transit option returned by a map provider. */
 internal data class RouteOption(
     val lines: List<List<RoutePoint>>,

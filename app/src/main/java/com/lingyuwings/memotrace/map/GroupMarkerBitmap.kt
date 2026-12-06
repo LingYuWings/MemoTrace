@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -19,6 +18,16 @@ private val markerBitmapCache = object : LruCache<String, Bitmap>(12 * 1024 * 10
     override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
 }
 
+internal data class MarkerPalette(
+    val frameColor: Int,
+    val textColor: Int,
+    val pillBgColor: Int,
+    val primaryColor: Int,
+    val onPrimaryColor: Int,
+    val clusterBackColor: Int,
+    val placeholderColor: Int,
+)
+
 /**
  * Renders a crisp Material-styled map marker bitmap with the group's cover thumbnail,
  * count or merged-cluster badge, compact label, and bottom anchor point for native map SDKs.
@@ -26,7 +35,7 @@ private val markerBitmapCache = object : LruCache<String, Bitmap>(12 * 1024 * 10
 internal fun createGroupMarkerBitmap(
     context: Context,
     cluster: MapGroupCluster,
-    dark: Boolean,
+    palette: MarkerPalette,
 ): Bitmap {
     val single = cluster.singleGroup
     val label = if (single != null) {
@@ -41,7 +50,7 @@ internal fun createGroupMarkerBitmap(
     } else {
         null
     }
-    val cacheKey = "${cluster.coverPhoto.thumbnailFileName}|$label|$badge|${cluster.isCluster}|$dark"
+    val cacheKey = "${cluster.coverPhoto.thumbnailFileName}|$label|$badge|${cluster.isCluster}|${palette.primaryColor}|${palette.frameColor}|${palette.clusterBackColor}"
     markerBitmapCache.get(cacheKey)?.let { return it }
 
     val d = context.resources.displayMetrics.density
@@ -50,24 +59,24 @@ internal fun createGroupMarkerBitmap(
     val thumbSize = 50f * d
     val thumbLeft = (width - thumbSize) / 2f
     val thumbTop = 8f * d
-    val corner = 11f * d
+    val corner = 12f * d
 
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
-    val frameColor = if (dark) 0xFF1F2A27.toInt() else Color.WHITE
-    val borderColor = if (cluster.isCluster) 0xFF006A61.toInt() else frameColor
-    val textColor = if (dark) 0xFFE6EFEA.toInt() else 0xFF18211F.toInt()
-    val pillBgColor = if (dark) 0xE61B2523.toInt() else 0xEBFFFFFF.toInt()
-    val primaryColor = if (dark) 0xFF80D5C9.toInt() else 0xFF006A61.toInt()
-    val onPrimaryColor = if (dark) 0xFF003732.toInt() else Color.WHITE
+    val frameColor = palette.frameColor
+    val borderColor = if (cluster.isCluster) palette.primaryColor else frameColor
+    val textColor = palette.textColor
+    val pillBgColor = palette.pillBgColor
+    val primaryColor = palette.primaryColor
+    val onPrimaryColor = palette.onPrimaryColor
 
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     // Stacked card backing when multiple groups are merged.
     if (cluster.isCluster) {
         val backRect = RectF(thumbLeft + 4f * d, thumbTop - 4f * d, thumbLeft + thumbSize + 4f * d, thumbTop + thumbSize - 4f * d)
-        fillPaint.color = if (dark) 0xFF334B47.toInt() else 0xFFCCE8E3.toInt()
+        fillPaint.color = palette.clusterBackColor
         canvas.drawRoundRect(backRect, corner, corner, fillPaint)
     }
 
@@ -88,7 +97,7 @@ internal fun createGroupMarkerBitmap(
         canvas.drawBitmap(source, srcRect, imageRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
         source.recycle()
     } else {
-        fillPaint.color = if (dark) 0xFF3F4947.toInt() else 0xFFDAE5E1.toInt()
+        fillPaint.color = palette.placeholderColor
         canvas.drawRect(imageRect, fillPaint)
     }
     canvas.restore()
