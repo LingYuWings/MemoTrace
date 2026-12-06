@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -28,17 +26,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -54,6 +57,7 @@ import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.map.maskMapApiKey
 import com.lingyuwings.memotrace.map.normalizeMapApiKey
+import kotlinx.coroutines.launch
 import java.security.MessageDigest
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,14 +71,25 @@ fun ApiKeySettingsScreen(
     val uriHandler = LocalUriHandler.current
     val packageName = context.packageName
     val sha1 = remember(context) { readAppSigningSha1(context) }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun showMessage(message: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     fun copyText(label: String, value: String) {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(context, context.getString(R.string.settings_copied, label), Toast.LENGTH_SHORT).show()
+        showMessage(context.getString(R.string.settings_copied, label))
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.settings_api_key_page_title)) },
@@ -86,8 +101,10 @@ fun ApiKeySettingsScreen(
                         )
                     }
                 },
+                scrollBehavior = scrollBehavior,
             )
         },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { insets ->
         Box(
             modifier = Modifier.padding(insets).fillMaxSize(),
@@ -108,14 +125,12 @@ fun ApiKeySettingsScreen(
                         savedKey = userApiKeys.amap,
                         onSave = { value ->
                             onUserApiKeyChange(MapProvider.Amap, value)
-                            Toast.makeText(
-                                context,
+                            showMessage(
                                 context.getString(
                                     if (value.isEmpty()) R.string.settings_api_key_cleared
                                     else R.string.settings_api_key_saved_toast,
                                 ),
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            )
                         },
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
@@ -126,14 +141,12 @@ fun ApiKeySettingsScreen(
                         savedKey = userApiKeys.google,
                         onSave = { value ->
                             onUserApiKeyChange(MapProvider.Google, value)
-                            Toast.makeText(
-                                context,
+                            showMessage(
                                 context.getString(
                                     if (value.isEmpty()) R.string.settings_api_key_cleared
                                     else R.string.settings_api_key_saved_toast,
                                 ),
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            )
                         },
                     )
                 }
@@ -202,6 +215,43 @@ fun ApiKeySettingsScreen(
                     }
                 }
 
+                ApiKeySection(title = stringResource(R.string.settings_api_key_google_tutorial_section)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        val googleSteps = listOf(
+                            R.string.settings_api_key_google_step_1,
+                            R.string.settings_api_key_google_step_2,
+                            R.string.settings_api_key_google_step_3,
+                            R.string.settings_api_key_google_step_4,
+                        )
+                        googleSteps.forEachIndexed { index, textRes ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    text = "${index + 1}.",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = stringResource(textRes),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { uriHandler.openUri("https://console.cloud.google.com/google/maps-apis/overview") },
+                            modifier = Modifier.padding(top = 4.dp),
+                        ) {
+                            Text(stringResource(R.string.settings_api_key_open_google_console))
+                        }
+                    }
+                }
+
                 ApiKeySection(title = stringResource(R.string.settings_api_key_nokey_section)) {
                     Text(
                         text = stringResource(R.string.settings_api_key_nokey_body),
@@ -226,7 +276,7 @@ private fun ApiKeySection(title: String, content: @Composable () -> Unit) {
         )
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         ) {
             content()
@@ -251,10 +301,10 @@ private fun ApiKeyInputBlock(
         modifier = Modifier.fillMaxWidth().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(

@@ -1,6 +1,5 @@
 package com.lingyuwings.memotrace.map
 
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -16,22 +15,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 
-/**
- * Placeholder route planner for Google Maps Routes API (computeRoutes).
- * Kept separate from AMap so provider geometries are never mixed.
- */
-internal object GoogleRoutePlanner : TrailRoutePlanner {
-    override suspend fun plan(
-        context: Context,
-        key: String,
-        segment: PhotoSegment,
-        mode: RouteMode,
-    ): RoutePlanResult = RoutePlanResult.ProviderUnavailable
-}
-
 @Composable
-internal fun GoogleTrailPlaceholder(
-    keyConfigured: Boolean,
+internal fun GoogleKeyMissingBanner(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenTimeline: (() -> Unit)? = null,
@@ -45,20 +30,13 @@ internal fun GoogleTrailPlaceholder(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = stringResource(R.string.google_map_placeholder_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                text = stringResource(
-                    if (keyConfigured) R.string.google_map_placeholder_body_with_key
-                    else R.string.google_map_placeholder_body,
-                ),
+                text = stringResource(R.string.google_no_key_map),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onOpenSettings) {
-                    Text(stringResource(R.string.google_map_switch_provider))
+                    Text(stringResource(R.string.amap_open_settings))
                 }
                 if (onOpenTimeline != null) {
                     TextButton(onClick = onOpenTimeline) {

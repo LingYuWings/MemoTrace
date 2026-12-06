@@ -8,11 +8,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,10 +53,17 @@ internal fun PlaceGroupsScreen(
     onRenameGroup: suspend (PhotoPlaceGroup, String) -> Unit,
     onLocateOnMap: (PhotoPlaceGroup) -> Unit,
     onEditLocation: (TripPhoto) -> Unit,
+    onClearLocations: suspend (List<Long>) -> Unit,
+    onDeletePhotos: suspend (List<Long>) -> Unit,
     onOpenTimeline: () -> Unit,
     modifier: Modifier = Modifier,
+    onShowMessage: (String) -> Unit = {},
 ) {
+    val context = LocalContext.current
     var renamingKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var clearingGroupKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val selectedGroup = groups.firstOrNull { it.key == selectedGroupKey }
 
     if (groups.isEmpty()) {
@@ -86,13 +94,17 @@ internal fun PlaceGroupsScreen(
             onBackToList = { onSelectGroup(null) },
             onRename = { renamingKey = selectedGroup.key },
             onLocateOnMap = { onLocateOnMap(selectedGroup) },
+            onClearGroupLocations = { clearingGroupKey = selectedGroup.key },
             onEditLocation = onEditLocation,
+            onClearLocations = onClearLocations,
+            onDeletePhotos = onDeletePhotos,
+            onShowMessage = onShowMessage,
             modifier = modifier,
         )
     } else {
         LazyColumn(
             modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(groups, key = { it.key }) { group ->
@@ -106,7 +118,7 @@ internal fun PlaceGroupsScreen(
                 item(key = "unlocated_hint") {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -136,6 +148,46 @@ internal fun PlaceGroupsScreen(
             onSave = { name -> onRenameGroup(renamingGroup, name) },
         )
     }
+
+    val clearingGroup = groups.firstOrNull { it.key == clearingGroupKey }
+    if (clearingGroup != null) {
+        val displayName = clearingGroup.customName ?: stringResource(R.string.place_group_default_name, clearingGroup.index)
+        AlertDialog(
+            onDismissRequest = { if (!clearing) clearingGroupKey = null },
+            title = { Text(stringResource(R.string.place_group_clear_location)) },
+            text = {
+                Text(stringResource(R.string.place_group_clear_location_confirm, displayName, clearingGroup.photos.size))
+            },
+            confirmButton = {
+                Button(
+                    enabled = !clearing,
+                    onClick = {
+                        clearing = true
+                        scope.launch {
+                            try {
+                                onClearLocations(clearingGroup.photos.map { it.id })
+                                clearingGroupKey = null
+                                onSelectGroup(null)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                onShowMessage(context.getString(R.string.photo_action_failed))
+                            } finally {
+                                clearing = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.photo_clear_location))
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !clearing, onClick = { clearingGroupKey = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -149,7 +201,7 @@ private fun PlaceGroupCard(
     Card(
         onClick = onOpen,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Row(
@@ -160,7 +212,7 @@ private fun PlaceGroupCard(
             PhotoThumbnail(
                 photo = group.coverPhoto,
                 modifier = Modifier.size(72.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -201,7 +253,11 @@ private fun PlaceGroupDetailView(
     onBackToList: () -> Unit,
     onRename: () -> Unit,
     onLocateOnMap: () -> Unit,
+    onClearGroupLocations: () -> Unit,
     onEditLocation: (TripPhoto) -> Unit,
+    onClearLocations: suspend (List<Long>) -> Unit,
+    onDeletePhotos: suspend (List<Long>) -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val displayName = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
@@ -216,7 +272,8 @@ private fun PlaceGroupDetailView(
             ) {
                 TextButton(
                     onClick = onBackToList,
-                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
                 ) {
                     Text(stringResource(R.string.place_group_back_to_list))
                 }
@@ -241,6 +298,9 @@ private fun PlaceGroupDetailView(
                     Button(onClick = onLocateOnMap) {
                         Text(stringResource(R.string.place_group_locate_on_map))
                     }
+                    TextButton(onClick = onClearGroupLocations) {
+                        Text(stringResource(R.string.place_group_clear_location))
+                    }
                 }
             }
         }
@@ -248,6 +308,10 @@ private fun PlaceGroupDetailView(
         PhotoTimeline(
             photos = group.photos,
             onEditLocation = onEditLocation,
+            onClearLocations = onClearLocations,
+            onDeletePhotos = onDeletePhotos,
+            onShowMessage = onShowMessage,
+            showFilterBar = false,
         )
     }
 }

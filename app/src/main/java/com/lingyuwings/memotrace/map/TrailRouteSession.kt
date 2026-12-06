@@ -88,7 +88,8 @@ class TrailRouteSession internal constructor(
     private val modes = mutableStateMapOf<PhotoSegment, RouteMode>()
     private val statuses = mutableStateMapOf<PhotoSegment, RouteStatus>()
     private val errorCodes = mutableStateMapOf<PhotoSegment, Int>()
-    private val geometry = mutableStateMapOf<PhotoSegment, List<List<RoutePoint>>>()
+    private val routeOptions = mutableStateMapOf<PhotoSegment, List<RouteOption>>()
+    private val selectedIndices = mutableStateMapOf<PhotoSegment, Int>()
     private val requests = mutableMapOf<PhotoSegment, Job>()
     private val preferences = context.getSharedPreferences(ModePreferences, Context.MODE_PRIVATE)
     private val prefix = tripId?.let { "$it/" }
@@ -115,27 +116,61 @@ class TrailRouteSession internal constructor(
 
     internal fun status(segment: PhotoSegment): RouteStatus? {
         if (mode(segment) == null) return null
-        if (geometry.containsKey(segment)) return RouteStatus.Reference
+        if (routeOptions.containsKey(segment)) return RouteStatus.Reference
         return blockedReason() ?: statuses[segment] ?: RouteStatus.Saved
     }
 
     internal fun errorCode(segment: PhotoSegment): Int? =
-        if (blockedReason() == null && !geometry.containsKey(segment)) errorCodes[segment] else null
+        if (blockedReason() == null && !routeOptions.containsKey(segment)) errorCodes[segment] else null
 
-    internal fun geometry(segment: PhotoSegment): List<List<RoutePoint>>? = geometry[segment]
+    internal fun options(segment: PhotoSegment): List<RouteOption> = routeOptions[segment].orEmpty()
+
+    internal fun selectedOptionIndex(segment: PhotoSegment): Int = selectedIndices[segment] ?: 0
+
+    internal fun option(segment: PhotoSegment): RouteOption? {
+        val list = routeOptions[segment] ?: return null
+        if (list.isEmpty()) return null
+        return list[selectedOptionIndex(segment).coerceIn(0, list.lastIndex)]
+    }
+
+    internal fun geometry(segment: PhotoSegment): List<List<RoutePoint>>? = option(segment)?.lines
+
+    internal fun selectOption(segment: PhotoSegment, index: Int) {
+        val list = routeOptions[segment] ?: return
+        if (index in list.indices) selectedIndices[segment] = index
+    }
+
+    internal fun applyPlannedOption(
+        segment: PhotoSegment,
+        mode: RouteMode,
+        options: List<RouteOption>,
+        selectedIndex: Int = 0,
+    ) {
+        if (segment !in trail.segments || options.isEmpty()) return
+        if (prefix != null) {
+            preferences.edit().putString(preferenceKey(segment), mode.name).apply()
+        }
+        requests.remove(segment)?.cancel()
+        modes[segment] = mode
+        routeOptions[segment] = options
+        selectedIndices[segment] = selectedIndex.coerceIn(0, options.lastIndex)
+        statuses[segment] = RouteStatus.Reference
+        errorCodes.remove(segment)
+    }
 
     internal fun update(trail: PhotoTrail, provider: MapProvider, enabled: Boolean, key: String) {
         if (this.provider != provider || this.enabled != enabled || this.key != key) {
             requests.values.forEach { it.cancel() }
             requests.clear()
-            geometry.clear()
+            routeOptions.clear()
+            selectedIndices.clear()
             statuses.clear()
             errorCodes.clear()
         }
         this.provider = provider
         this.enabled = enabled
         this.key = key
-        val needsNetwork = enabled && provider.isImplemented && key.isNotEmpty()
+        val needsNetwork = enabled
         if (needsNetwork && !callbackRegistered && connectivity != null) {
             try {
                 connectivity.registerDefaultNetworkCallback(connectivityCallback, Handler(Looper.getMainLooper()))
@@ -152,9 +187,10 @@ class TrailRouteSession internal constructor(
         trailLoaded = true
         this.trail = trail
         val segments = trail.segments.toSet()
-        for (segment in (requests.keys + geometry.keys + modes.keys + statuses.keys + errorCodes.keys) - segments) {
+        for (segment in (requests.keys + routeOptions.keys + modes.keys + statuses.keys + errorCodes.keys) - segments) {
             requests.remove(segment)?.cancel()
-            geometry.remove(segment)
+            routeOptions.remove(segment)
+            selectedIndices.remove(segment)
             modes.remove(segment)
             statuses.remove(segment)
             errorCodes.remove(segment)
@@ -182,7 +218,8 @@ class TrailRouteSession internal constructor(
             preferences.edit().putString(preferenceKey(segment), mode?.name).apply()
         }
         requests.remove(segment)?.cancel()
-        geometry.remove(segment)
+        routeOptions.remove(segment)
+        selectedIndices.remove(segment)
         statuses.remove(segment)
         errorCodes.remove(segment)
         if (mode == null) {
@@ -198,7 +235,8 @@ class TrailRouteSession internal constructor(
         refreshNetwork()
         if (segment !in trail.segments || blockedReason() != null) return
         requests.remove(segment)?.cancel()
-        geometry.remove(segment)
+        routeOptions.remove(segment)
+        selectedIndices.remove(segment)
         errorCodes.remove(segment)
         statuses[segment] = RouteStatus.Planning
         val requestProvider = provider
@@ -219,7 +257,8 @@ class TrailRouteSession internal constructor(
             if (requests[segment] != coroutineContext[Job]) return@launch
             when (result) {
                 is RoutePlanResult.Success -> {
-                    geometry[segment] = result.lines
+                    routeOptions[segment] = result.options
+                    selectedIndices[segment] = 0
                     statuses[segment] = RouteStatus.Reference
                     errorCodes.remove(segment)
                 }

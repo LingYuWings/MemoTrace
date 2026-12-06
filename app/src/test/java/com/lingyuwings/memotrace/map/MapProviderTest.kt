@@ -12,9 +12,34 @@ class MapProviderTest {
         assertEquals(MapProvider.Amap, MapProvider.fromName(null))
         assertEquals(MapProvider.Amap, MapProvider.fromName("unknown"))
         assertEquals(MapProvider.Amap, MapProvider.fromName("Amap"))
+        assertEquals(MapProvider.Esri, MapProvider.fromName("Esri"))
+        assertEquals(MapProvider.OpenStreetMap, MapProvider.fromName("OpenStreetMap"))
         assertEquals(MapProvider.Google, MapProvider.fromName("Google"))
         assertTrue(MapProvider.Amap.isImplemented)
-        assertFalse(MapProvider.Google.isImplemented)
+        assertFalse(MapProvider.Esri.isImplemented)
+        assertFalse(MapProvider.OpenStreetMap.isImplemented)
+        assertTrue(MapProvider.Google.isImplemented)
+        assertFalse(MapProvider.Esri.requiresApiKey)
+        assertFalse(MapProvider.OpenStreetMap.requiresApiKey)
+        assertTrue(MapProvider.Amap.requiresApiKey)
+        assertTrue(MapProvider.Google.requiresApiKey)
+    }
+
+    @Test
+    fun buildsCorrectTileUrlsForEsriAndOpenStreetMap() {
+        // Esri uses {z}/{y}/{x}; OSM uses {z}/{x}/{y}.png.
+        assertEquals(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/10/419/853",
+            FreeMapTileSource.Esri.tileUrl(z = 10, x = 853, y = 419),
+        )
+        assertEquals(
+            "https://tile.openstreetmap.org/10/853/419.png",
+            FreeMapTileSource.OpenStreetMap.tileUrl(z = 10, x = 853, y = 419),
+        )
+        assertEquals(FreeMapTileSource.Esri, MapProvider.Esri.effectiveFreeTileSource())
+        assertEquals(FreeMapTileSource.OpenStreetMap, MapProvider.OpenStreetMap.effectiveFreeTileSource())
+        assertEquals(FreeMapTileSource.Esri, MapProvider.Amap.effectiveFreeTileSource())
+        assertEquals(FreeMapTileSource.Esri, MapProvider.Google.effectiveFreeTileSource())
     }
 
     @Test

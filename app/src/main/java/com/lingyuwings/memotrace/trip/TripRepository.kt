@@ -7,4 +7,13 @@ class TripRepository(private val dao: TripDao) {
         val normalized = requireNotNull(normalizeTripTitle(title))
         return dao.insert(Trip(title = normalized))
     }
+
+    suspend fun renameTrip(tripId: Long, title: String) {
+        val normalized = requireNotNull(normalizeTripTitle(title))
+        dao.rename(tripId, normalized)
+    }
+
+    suspend fun deleteTrip(tripId: Long) {
+        dao.deleteById(tripId)
+    }
 }

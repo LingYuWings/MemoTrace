@@ -1,12 +1,18 @@
 package com.lingyuwings.memotrace.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,36 +21,49 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -52,28 +71,64 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lingyuwings.memotrace.R
-import com.lingyuwings.memotrace.photo.TripPhoto
+import com.lingyuwings.memotrace.map.MapApiKeys
+import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.trip.Trip
 import com.lingyuwings.memotrace.trip.normalizeTripTitle
+import com.lingyuwings.memotrace.ui.theme.ThemeMode
+import com.lingyuwings.memotrace.ui.theme.standardFastEffects
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+private enum class HomeTab(
+    val labelRes: Int,
+    val iconRes: Int,
+    val selectedIconRes: Int,
+) {
+    Trips(R.string.home_nav_trips, R.drawable.ic_home_journal, R.drawable.ic_home_journal_filled),
+    Import(R.string.home_nav_import, R.drawable.ic_home_add_photo, R.drawable.ic_home_add_photo_filled),
+    Settings(R.string.home_nav_settings, R.drawable.ic_home_settings_outlined, R.drawable.ic_home_settings),
+}
+
+private enum class TripEditor { NewTrip, AddPhotos }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripListScreen(
     trips: List<Trip>?,
+    tripSummaries: Map<Long, TripCardSummary>,
+    photoCounts: Map<Long, Int>,
     model: TripViewModel,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onlineMapEnabled: Boolean,
+    onOnlineMapEnabledChange: (Boolean) -> Unit,
+    mapProvider: MapProvider,
+    onMapProviderChange: (MapProvider) -> Unit,
+    userApiKeys: MapApiKeys,
+    onOpenApiKeySettings: () -> Unit,
     onTripOpened: (Long) -> Unit,
-    onOpenSettings: () -> Unit,
-    onAddPhotos: () -> Unit,
-    photoCounts: Map<Long, Int> = emptyMap(),
+    onAddPhotosToTrip: (Long) -> Unit,
+    onOpenFilesForTrip: (Long) -> Unit,
     onTripCreatedFromPhotos: (Long) -> Unit = onTripOpened,
-    featuredPhoto: TripPhoto? = null,
 ) {
     val creation by model.creation.collectAsStateWithLifecycle()
+    var activeTabName by rememberSaveable { mutableStateOf(HomeTab.Trips.name) }
+    val activeTab = HomeTab.entries.firstOrNull { it.name == activeTabName } ?: HomeTab.Trips
+    var editingTrips by rememberSaveable { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf<TripEditor?>(null) }
+    var renamingTripId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deletingTripId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    LaunchedEffect(activeTab) {
+        scrollBehavior.state.contentOffset = 0f
+    }
 
     LaunchedEffect(creation, trips) {
         val saved = creation as? TripCreation.Saved
@@ -85,89 +140,103 @@ fun TripListScreen(
         }
     }
 
+    LaunchedEffect(trips, activeTab) {
+        if (trips.isNullOrEmpty() || activeTab != HomeTab.Trips) {
+            editingTrips = false
+        }
+    }
+
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.trip_list_title)) },
+                title = {
+                    Text(
+                        stringResource(
+                            when (activeTab) {
+                                HomeTab.Trips -> R.string.trip_list_title
+                                HomeTab.Import -> R.string.home_import_title
+                                HomeTab.Settings -> R.string.settings_title
+                            },
+                        ),
+                    )
+                },
                 actions = {
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(
-                            painterResource(R.drawable.ic_home_settings),
-                            contentDescription = stringResource(R.string.settings_title),
-                        )
+                    if (activeTab == HomeTab.Trips && !trips.isNullOrEmpty()) {
+                        TextButton(onClick = { editingTrips = !editingTrips }) {
+                            Text(stringResource(if (editingTrips) R.string.home_edit_done else R.string.home_edit_trips))
+                        }
                     }
                 },
+                scrollBehavior = scrollBehavior,
             )
         },
         floatingActionButton = {
-            if (!trips.isNullOrEmpty()) {
+            if (activeTab == HomeTab.Trips && !trips.isNullOrEmpty() && !editingTrips) {
                 ExtendedFloatingActionButton(
                     text = { Text(stringResource(R.string.trip_create)) },
                     icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
                     onClick = { editor = TripEditor.NewTrip },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 )
             }
         },
-    ) { insets ->
-        Box(
-            modifier = Modifier.padding(insets).fillMaxSize(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            if (trips == null) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            } else {
-                LazyColumn(
-                    modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        top = 8.dp,
-                        end = 16.dp,
-                        bottom = if (trips.isEmpty()) 24.dp else 88.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    val newestTrip = trips.firstOrNull()
-                    if (newestTrip == null) {
-                        item(key = "empty") {
-                            EmptyTripCard(onCreateTrip = { editor = TripEditor.NewTrip })
-                        }
-                    } else {
-                        item(key = newestTrip.id) {
-                            TripCard(
-                                trip = newestTrip,
-                                photoCount = photoCounts[newestTrip.id] ?: 0,
-                                onOpen = { onTripOpened(newestTrip.id) },
-                                featured = true,
-                                cover = featuredPhoto,
+        bottomBar = {
+            NavigationBar {
+                HomeTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = { activeTabName = tab.name },
+                        icon = {
+                            Icon(
+                                painterResource(if (selected) tab.selectedIconRes else tab.iconRes),
+                                contentDescription = stringResource(tab.labelRes),
                             )
-                        }
-                    }
-                    item(key = "add_photos") {
-                        AddPhotosCard(
-                            onClick = {
-                                if (newestTrip == null) editor = TripEditor.AddPhotos else onAddPhotos()
-                            },
-                        )
-                    }
-                    if (trips.size > 1) {
-                        item(key = "archive") {
-                            Text(
-                                text = stringResource(R.string.home_other_trips),
-                                modifier = Modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() },
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
-                        items(trips.subList(1, trips.size), key = { it.id }) { trip ->
-                            TripCard(
-                                trip = trip,
-                                photoCount = photoCounts[trip.id] ?: 0,
-                                onOpen = { onTripOpened(trip.id) },
-                            )
-                        }
-                    }
+                        },
+                        label = { Text(stringResource(tab.labelRes)) },
+                    )
                 }
+            }
+        },
+    ) { insets ->
+        AnimatedContent(
+            targetState = activeTab,
+            transitionSpec = { fadeIn(standardFastEffects) togetherWith fadeOut(standardFastEffects) },
+            modifier = Modifier.padding(insets).fillMaxSize(),
+            label = "home tab",
+        ) { currentTab ->
+            when (currentTab) {
+                HomeTab.Trips -> TripsTabContent(
+                    trips = trips,
+                    tripSummaries = tripSummaries,
+                    photoCounts = photoCounts,
+                    editing = editingTrips,
+                    onCreateTrip = { editor = TripEditor.NewTrip },
+                    onOpenTrip = onTripOpened,
+                    onAddPhotos = onAddPhotosToTrip,
+                    onRenameTrip = { renamingTripId = it.id },
+                    onDeleteTrip = { deletingTripId = it.id },
+                )
+
+                HomeTab.Import -> ImportTabContent(
+                    trips = trips,
+                    tripSummaries = tripSummaries,
+                    photoCounts = photoCounts,
+                    onCreateTripAndImport = { editor = TripEditor.AddPhotos },
+                    onImportFromAlbum = onAddPhotosToTrip,
+                    onImportFromFiles = onOpenFilesForTrip,
+                )
+
+                HomeTab.Settings -> SettingsContent(
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange,
+                    onlineMapEnabled = onlineMapEnabled,
+                    mapProvider = mapProvider,
+                    onMapProviderChange = onMapProviderChange,
+                    userApiKeys = userApiKeys,
+                    onOpenApiKeySettings = onOpenApiKeySettings,
+                    onOnlineMapEnabledChange = onOnlineMapEnabledChange,
+                )
             }
         }
     }
@@ -183,18 +252,222 @@ fun TripListScreen(
             },
         )
     }
+
+    val renamingTrip = trips?.firstOrNull { it.id == renamingTripId }
+    if (renamingTrip != null) {
+        RenameTripDialog(
+            trip = renamingTrip,
+            onSave = { title -> model.renameTrip(renamingTrip.id, title) },
+            onDismiss = { renamingTripId = null },
+        )
+    }
+
+    val deletingTrip = trips?.firstOrNull { it.id == deletingTripId }
+    if (deletingTrip != null) {
+        val count = tripSummaries[deletingTrip.id]?.photoCount ?: photoCounts[deletingTrip.id] ?: 0
+        DeleteTripDialog(
+            trip = deletingTrip,
+            photoCount = count,
+            onConfirm = { model.deleteTrip(deletingTrip.id) },
+            onDismiss = { deletingTripId = null },
+        )
+    }
 }
 
-private enum class TripEditor { NewTrip, AddPhotos }
+@Composable
+private fun TripsTabContent(
+    trips: List<Trip>?,
+    tripSummaries: Map<Long, TripCardSummary>,
+    photoCounts: Map<Long, Int>,
+    editing: Boolean,
+    onCreateTrip: () -> Unit,
+    onOpenTrip: (Long) -> Unit,
+    onAddPhotos: (Long) -> Unit,
+    onRenameTrip: (Trip) -> Unit,
+    onDeleteTrip: (Trip) -> Unit,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        when {
+            trips == null -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            trips.isEmpty() -> LazyColumn(
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                item(key = "empty") {
+                    EmptyTripCard(onCreateTrip = onCreateTrip)
+                }
+            }
+
+            else -> LazyColumn(
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = 8.dp,
+                    end = 16.dp,
+                    bottom = if (editing) 24.dp else 88.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(trips, key = { it.id }) { trip ->
+                    val summary = tripSummaries[trip.id]
+                    val count = summary?.photoCount ?: photoCounts[trip.id] ?: 0
+                    EqualTripCard(
+                        trip = trip,
+                        photoCount = count,
+                        collageThumbnails = summary?.collageThumbnails.orEmpty(),
+                        dateRangeText = summary?.dateRangeText,
+                        editing = editing,
+                        onOpen = { onOpenTrip(trip.id) },
+                        onAddPhotos = { onAddPhotos(trip.id) },
+                        onRename = { onRenameTrip(trip) },
+                        onDelete = { onDeleteTrip(trip) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImportTabContent(
+    trips: List<Trip>?,
+    tripSummaries: Map<Long, TripCardSummary>,
+    photoCounts: Map<Long, Int>,
+    onCreateTripAndImport: () -> Unit,
+    onImportFromAlbum: (Long) -> Unit,
+    onImportFromFiles: (Long) -> Unit,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        if (trips == null) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            return@Box
+        }
+        LazyColumn(
+            modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "import_hero") {
+                Card(
+                    onClick = onCreateTripAndImport,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier.size(48.dp).background(
+                                MaterialTheme.colorScheme.surface,
+                                MaterialTheme.shapes.medium,
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_home_add_photo),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.home_import_new_trip),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = stringResource(R.string.home_import_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                        HomeChevron(tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
+                }
+            }
+
+            if (trips.isNotEmpty()) {
+                item(key = "import_existing_heading") {
+                    Text(
+                        text = stringResource(R.string.home_import_choose_heading),
+                        modifier = Modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+                items(trips, key = { it.id }) { trip ->
+                    val summary = tripSummaries[trip.id]
+                    val count = summary?.photoCount ?: photoCounts[trip.id] ?: 0
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TripCollageCover(
+                                    thumbnails = summary?.collageThumbnails.orEmpty(),
+                                    totalPhotoCount = count,
+                                    modifier = Modifier.size(60.dp).clip(MaterialTheme.shapes.medium),
+                                    showOverflowBadge = false,
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = trip.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = pluralStringResource(R.plurals.home_photo_count, count, count),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { onImportFromAlbum(trip.id) }) {
+                                    Text(stringResource(R.string.home_import_from_album))
+                                }
+                                OutlinedButton(onClick = { onImportFromFiles(trip.id) }) {
+                                    Text(stringResource(R.string.home_import_from_files))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun EmptyTripCard(onCreateTrip: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        TrailCover(Modifier.fillMaxWidth().height(152.dp))
+        TrailCover(Modifier.fillMaxWidth().height(168.dp))
         Column(
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -218,101 +491,244 @@ private fun EmptyTripCard(onCreateTrip: () -> Unit) {
 }
 
 @Composable
-private fun TripCard(
+private fun EqualTripCard(
     trip: Trip,
     photoCount: Int,
+    collageThumbnails: List<String>,
+    dateRangeText: String?,
+    editing: Boolean,
     onOpen: () -> Unit,
-    featured: Boolean = false,
-    cover: TripPhoto? = null,
+    onAddPhotos: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
 ) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val countLabel = pluralStringResource(R.plurals.home_photo_count, photoCount, photoCount)
+    val subtitle = listOfNotNull(countLabel, dateRangeText).joinToString(" · ")
+
     Card(
-        onClick = onOpen,
+        onClick = { if (editing) onRename() else onOpen() },
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(if (featured) 24.dp else 16.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        if (featured) {
-            val coverModifier = Modifier.fillMaxWidth().height(152.dp)
-            if (cover == null) TrailCover(coverModifier) else PhotoThumbnail(cover, coverModifier)
-        }
+        TripCollageCover(
+            thumbnails = collageThumbnails,
+            totalPhotoCount = photoCount,
+            modifier = Modifier.fillMaxWidth().height(172.dp),
+            showOverflowBadge = true,
+        )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 6.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (!featured) {
-                Box(
-                    modifier = Modifier.size(48.dp).background(
-                        MaterialTheme.colorScheme.secondaryContainer,
-                        RoundedCornerShape(12.dp),
-                    ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painterResource(R.drawable.ic_home_journal),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
                 Text(
                     text = trip.title,
-                    style = if (featured) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = pluralStringResource(R.plurals.home_photo_count, photoCount, photoCount),
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                cover?.capturedAtText?.take(10)?.let { date ->
-                    Text(date, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (editing) {
+                IconButton(onClick = onRename) {
+                    Icon(
+                        painterResource(R.drawable.ic_edit),
+                        contentDescription = stringResource(R.string.home_trip_rename),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        painterResource(R.drawable.ic_delete),
+                        contentDescription = stringResource(R.string.home_trip_delete),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
+            } else {
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            painterResource(R.drawable.ic_more_vert),
+                            contentDescription = stringResource(R.string.home_trip_more_actions),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.home_trip_rename)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_edit), contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onRename()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.home_add_photos)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_home_add_photo), contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddPhotos()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(R.string.home_trip_delete),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    painterResource(R.drawable.ic_delete),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            },
+                        )
+                    }
                 }
             }
-            HomeChevron()
         }
     }
 }
 
 @Composable
-private fun AddPhotosCard(onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier.size(44.dp).background(
-                    MaterialTheme.colorScheme.surface,
-                    RoundedCornerShape(12.dp),
-                ),
-                contentAlignment = Alignment.Center,
+private fun TripCollageCover(
+    thumbnails: List<String>,
+    totalPhotoCount: Int,
+    modifier: Modifier = Modifier,
+    showOverflowBadge: Boolean = true,
+) {
+    val gap = 2.dp
+    val dividerColor = MaterialTheme.colorScheme.surfaceContainer
+    Box(modifier = modifier.background(dividerColor)) {
+        when (thumbnails.size) {
+            0 -> TrailCover(Modifier.fillMaxSize())
+            1 -> PhotoThumbnailFile(
+                fileName = thumbnails[0],
+                modifier = Modifier.fillMaxSize(),
+                shape = RectangleShape,
+            )
+
+            2 -> Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
             ) {
-                Icon(
-                    painterResource(R.drawable.ic_home_add_photo),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                PhotoThumbnailFile(
+                    fileName = thumbnails[0],
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    shape = RectangleShape,
+                )
+                PhotoThumbnailFile(
+                    fileName = thumbnails[1],
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    shape = RectangleShape,
                 )
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(stringResource(R.string.home_add_photos), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.home_add_photos_description), style = MaterialTheme.typography.bodyMedium)
+
+            3 -> Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                PhotoThumbnailFile(
+                    fileName = thumbnails[0],
+                    modifier = Modifier.weight(1.35f).fillMaxHeight(),
+                    shape = RectangleShape,
+                )
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    PhotoThumbnailFile(
+                        fileName = thumbnails[1],
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        shape = RectangleShape,
+                    )
+                    PhotoThumbnailFile(
+                        fileName = thumbnails[2],
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        shape = RectangleShape,
+                    )
+                }
             }
-            HomeChevron(tint = MaterialTheme.colorScheme.onSecondaryContainer)
+
+            else -> Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                PhotoThumbnailFile(
+                    fileName = thumbnails[0],
+                    modifier = Modifier.weight(1.25f).fillMaxHeight(),
+                    shape = RectangleShape,
+                )
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    PhotoThumbnailFile(
+                        fileName = thumbnails[1],
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        shape = RectangleShape,
+                    )
+                    Row(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        PhotoThumbnailFile(
+                            fileName = thumbnails[2],
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            shape = RectangleShape,
+                        )
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            PhotoThumbnailFile(
+                                fileName = thumbnails[3],
+                                modifier = Modifier.fillMaxSize(),
+                                shape = RectangleShape,
+                            )
+                            val extra = totalPhotoCount - 4
+                            if (showOverflowBadge && extra > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.44f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.home_collage_more, extra),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun HomeChevron(tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+private fun HomeChevron(tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Icon(painterResource(R.drawable.ic_home_chevron), contentDescription = null, tint = tint)
 }
 
@@ -410,6 +826,133 @@ private fun CreateTripDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isSaving) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun RenameTripDialog(
+    trip: Trip,
+    onSave: suspend (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var title by rememberSaveable(trip.id) { mutableStateOf(trip.title) }
+    var saving by remember(trip.id) { mutableStateOf(false) }
+    var failed by rememberSaveable(trip.id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(stringResource(R.string.home_trip_rename_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(stringResource(R.string.trip_title)) },
+                    singleLine = true,
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (failed) {
+                    Text(
+                        stringResource(R.string.home_trip_rename_failed),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !saving && normalizeTripTitle(title) != null,
+                onClick = {
+                    if (!saving && normalizeTripTitle(title) != null) {
+                        saving = true
+                        failed = false
+                        scope.launch {
+                            try {
+                                onSave(title)
+                                onDismiss()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                failed = true
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !saving) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun DeleteTripDialog(
+    trip: Trip,
+    photoCount: Int,
+    onConfirm: suspend () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var deleting by remember(trip.id) { mutableStateOf(false) }
+    var failed by rememberSaveable(trip.id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = { if (!deleting) onDismiss() },
+        title = { Text(stringResource(R.string.home_trip_delete_confirm_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.home_trip_delete_confirm_message, trip.title, photoCount))
+                if (failed) {
+                    Text(
+                        stringResource(R.string.home_trip_delete_failed),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !deleting,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                ),
+                onClick = {
+                    if (!deleting) {
+                        deleting = true
+                        failed = false
+                        scope.launch {
+                            try {
+                                onConfirm()
+                                onDismiss()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                failed = true
+                            } finally {
+                                deleting = false
+                            }
+                        }
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.photo_delete_short))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !deleting) {
                 Text(stringResource(R.string.cancel))
             }
         },

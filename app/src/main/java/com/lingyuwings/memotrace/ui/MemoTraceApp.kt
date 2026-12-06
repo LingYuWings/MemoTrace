@@ -8,22 +8,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -36,11 +27,9 @@ import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.photo.MediaAccess
 import com.lingyuwings.memotrace.photo.PhotoImporter
-import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.ui.theme.ThemeMode
 import com.lingyuwings.memotrace.ui.theme.standardFastEffects
 import com.lingyuwings.memotrace.ui.theme.standardNavigation
-import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun MemoTraceApp(
@@ -58,13 +47,9 @@ fun MemoTraceApp(
     val context = LocalContext.current
     val trips by model.trips.collectAsStateWithLifecycle()
     val photoCounts by model.photoCounts.collectAsStateWithLifecycle()
+    val tripSummaries by model.tripSummaries.collectAsStateWithLifecycle()
     val imports by model.imports.collectAsStateWithLifecycle()
-    val newestTripId = trips?.firstOrNull()?.id
-    val cover by remember(newestTripId) {
-        newestTripId?.let(model::observeCover) ?: flowOf<TripPhoto?>(null)
-    }.collectAsStateWithLifecycle(initialValue = null)
     var pendingTripId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var choosingTrip by rememberSaveable { mutableStateOf(false) }
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(50),
     ) { uris ->
@@ -117,9 +102,12 @@ fun MemoTraceApp(
         }
     }
     val openTripAndAddPhotos: (Long) -> Unit = { id ->
-        choosingTrip = false
         openTrip(id)
         addPhotos(id)
+    }
+    val openTripAndPickFiles: (Long) -> Unit = { id ->
+        openTrip(id)
+        openPhotoFiles(id)
     }
 
     NavHost(
@@ -145,16 +133,21 @@ fun MemoTraceApp(
         composable("trips") {
             TripListScreen(
                 trips = trips,
-                model = model,
-                onTripOpened = openTrip,
-                onTripCreatedFromPhotos = openTripAndAddPhotos,
-                onOpenSettings = openSettings,
-                onAddPhotos = {
-                    val singleTrip = trips?.singleOrNull()
-                    if (singleTrip != null) openTripAndAddPhotos(singleTrip.id) else choosingTrip = true
-                },
+                tripSummaries = tripSummaries,
                 photoCounts = photoCounts,
-                featuredPhoto = cover?.takeIf { it.tripId == newestTripId },
+                model = model,
+                themeMode = themeMode,
+                onThemeModeChange = onThemeModeChange,
+                onlineMapEnabled = onlineMapEnabled,
+                onOnlineMapEnabledChange = onOnlineMapEnabledChange,
+                mapProvider = mapProvider,
+                onMapProviderChange = onMapProviderChange,
+                userApiKeys = userApiKeys,
+                onOpenApiKeySettings = openApiKeySettings,
+                onTripOpened = openTrip,
+                onAddPhotosToTrip = openTripAndAddPhotos,
+                onOpenFilesForTrip = openTripAndPickFiles,
+                onTripCreatedFromPhotos = openTripAndAddPhotos,
             )
         }
         composable(
@@ -180,6 +173,12 @@ fun MemoTraceApp(
                 onOpenFiles = { openPhotoFiles(id) },
                 onSaveLocation = { photo, location ->
                     model.setPhotoLocation(id, photo.id, location.latitude, location.longitude)
+                },
+                onClearLocations = { photoIds ->
+                    model.clearPhotoLocations(id, photoIds)
+                },
+                onDeletePhotos = { photoIds ->
+                    model.deletePhotos(id, photoIds)
                 },
                 onRenameGroup = { group, name ->
                     model.setPlaceGroupName(
@@ -231,23 +230,5 @@ fun MemoTraceApp(
                 onBack = { controller.popBackStack() },
             )
         }
-    }
-
-    if (choosingTrip && !trips.isNullOrEmpty()) {
-        AlertDialog(
-            onDismissRequest = { choosingTrip = false },
-            title = { Text(stringResource(R.string.photo_choose_trip)) },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
-                    items(trips.orEmpty(), key = { it.id }) { trip ->
-                        TextButton(onClick = { openTripAndAddPhotos(trip.id) }) { Text(trip.title) }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { choosingTrip = false }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
     }
 }

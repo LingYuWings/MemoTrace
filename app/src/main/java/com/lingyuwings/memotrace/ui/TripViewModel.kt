@@ -6,11 +6,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lingyuwings.memotrace.photo.PhotoImportResult
 import com.lingyuwings.memotrace.photo.PhotoImporter
+import com.lingyuwings.memotrace.photo.photoThumbnailFile
 import com.lingyuwings.memotrace.trip.PlaceGroupLabel
 import com.lingyuwings.memotrace.trip.Trip
 import com.lingyuwings.memotrace.trip.TripDatabase
 import com.lingyuwings.memotrace.trip.TripRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class TripViewModel(application: Application) : AndroidViewModel(application) {
     private val database = TripDatabase.get(application)
@@ -26,6 +29,10 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
 
     val photoCounts = database.photoDao().observePhotoCounts()
         .map { counts -> counts.associate { it.tripId to it.count } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val tripSummaries: StateFlow<Map<Long, TripCardSummary>> = database.photoDao().observeTripPreviews()
+        .map(::buildTripCardSummaries)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private val mutableImports = MutableStateFlow<Map<Long, PhotoImportState>>(emptyMap())
@@ -69,6 +76,22 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         mutableCreation.value = TripCreation.Idle
     }
 
+    suspend fun renameTrip(tripId: Long, title: String) {
+        repository.renameTrip(tripId, title)
+    }
+
+    suspend fun deleteTrip(tripId: Long) {
+        val app = getApplication<Application>()
+        withContext(Dispatchers.IO) {
+            val thumbnails = database.photoDao().findThumbnailNamesByTrip(tripId)
+            repository.deleteTrip(tripId)
+            // Keep original photos in the device gallery intact; only remove private thumbnails.
+            for (fileName in thumbnails) {
+                photoThumbnailFile(app, fileName).delete()
+            }
+        }
+    }
+
     fun observePhotos(tripId: Long) = database.photoDao().observePhotos(tripId)
     fun observeCover(tripId: Long) = database.photoDao().observeCover(tripId)
     fun observeGroupLabels(tripId: Long) = database.placeGroupLabelDao().observeLabels(tripId)
@@ -90,6 +113,25 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun setPhotoLocation(tripId: Long, photoId: Long, latitude: Double, longitude: Double) {
         database.photoDao().setPhotoLocation(tripId, photoId, latitude, longitude)
+    }
+
+    suspend fun clearPhotoLocations(tripId: Long, photoIds: List<Long>) {
+        if (photoIds.isEmpty()) return
+        database.photoDao().clearLocationsByIds(tripId, photoIds)
+    }
+
+    suspend fun deletePhotos(tripId: Long, photoIds: List<Long>) {
+        if (photoIds.isEmpty()) return
+        val app = getApplication<Application>()
+        withContext(Dispatchers.IO) {
+            val dao = database.photoDao()
+            val thumbnails = dao.findThumbnailNames(tripId, photoIds)
+            dao.deleteByIds(tripId, photoIds)
+            // Keep original photos in the device gallery intact; only remove private thumbnails.
+            for (fileName in thumbnails) {
+                photoThumbnailFile(app, fileName).delete()
+            }
+        }
     }
 
     suspend fun setPlaceGroupName(
