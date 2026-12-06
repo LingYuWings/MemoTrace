@@ -3,7 +3,6 @@ package com.lingyuwings.memotrace.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -85,6 +85,7 @@ internal fun PhotoTimeline(
     onEditLocation: (TripPhoto) -> Unit,
     onClearLocations: (suspend (List<Long>) -> Unit)? = null,
     onDeletePhotos: (suspend (List<Long>) -> Unit)? = null,
+    onShowMessage: (String) -> Unit = {},
     showFilterBar: Boolean = true,
 ) {
     if (photos.isEmpty()) {
@@ -250,7 +251,7 @@ internal fun PhotoTimeline(
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 88.dp),
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(bottom = 88.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -366,7 +367,7 @@ internal fun PhotoTimeline(
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
-                                Toast.makeText(context, R.string.photo_action_failed, Toast.LENGTH_SHORT).show()
+                                onShowMessage(context.getString(R.string.photo_action_failed))
                             } finally {
                                 busy = false
                             }
@@ -409,7 +410,7 @@ internal fun PhotoTimeline(
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
-                                Toast.makeText(context, R.string.photo_action_failed, Toast.LENGTH_SHORT).show()
+                                onShowMessage(context.getString(R.string.photo_action_failed))
                             } finally {
                                 busy = false
                             }
@@ -442,7 +443,9 @@ private fun DaySectionHeader(
             .fillMaxWidth()
             .then(
                 if (managing) {
-                    Modifier.clickable(role = Role.Checkbox, onClick = onToggleDaySelection)
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Checkbox, onClick = onToggleDaySelection)
                 } else {
                     Modifier
                 },

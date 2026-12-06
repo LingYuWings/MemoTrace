@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -84,10 +85,14 @@ import com.lingyuwings.memotrace.ui.theme.standardFastEffects
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private enum class HomeTab(val labelRes: Int, val iconRes: Int) {
-    Trips(R.string.home_nav_trips, R.drawable.ic_home_journal),
-    Import(R.string.home_nav_import, R.drawable.ic_home_add_photo),
-    Settings(R.string.home_nav_settings, R.drawable.ic_home_settings),
+private enum class HomeTab(
+    val labelRes: Int,
+    val iconRes: Int,
+    val selectedIconRes: Int,
+) {
+    Trips(R.string.home_nav_trips, R.drawable.ic_home_journal, R.drawable.ic_home_journal_filled),
+    Import(R.string.home_nav_import, R.drawable.ic_home_add_photo, R.drawable.ic_home_add_photo_filled),
+    Settings(R.string.home_nav_settings, R.drawable.ic_home_settings_outlined, R.drawable.ic_home_settings),
 }
 
 private enum class TripEditor { NewTrip, AddPhotos }
@@ -119,6 +124,11 @@ fun TripListScreen(
     var editor by rememberSaveable { mutableStateOf<TripEditor?>(null) }
     var renamingTripId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deletingTripId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    LaunchedEffect(activeTab) {
+        scrollBehavior.state.contentOffset = 0f
+    }
 
     LaunchedEffect(creation, trips) {
         val saved = creation as? TripCreation.Saved
@@ -137,6 +147,7 @@ fun TripListScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = {
@@ -157,6 +168,7 @@ fun TripListScreen(
                         }
                     }
                 },
+                scrollBehavior = scrollBehavior,
             )
         },
         floatingActionButton = {
@@ -165,20 +177,19 @@ fun TripListScreen(
                     text = { Text(stringResource(R.string.trip_create)) },
                     icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
                     onClick = { editor = TripEditor.NewTrip },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 )
             }
         },
         bottomBar = {
             NavigationBar {
                 HomeTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
                     NavigationBarItem(
-                        selected = tab == activeTab,
+                        selected = selected,
                         onClick = { activeTabName = tab.name },
                         icon = {
                             Icon(
-                                painterResource(tab.iconRes),
+                                painterResource(if (selected) tab.selectedIconRes else tab.iconRes),
                                 contentDescription = stringResource(tab.labelRes),
                             )
                         },
@@ -346,7 +357,7 @@ private fun ImportTabContent(
                 Card(
                     onClick = onCreateTripAndImport,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                 ) {
                     Row(
@@ -357,7 +368,7 @@ private fun ImportTabContent(
                         Box(
                             modifier = Modifier.size(48.dp).background(
                                 MaterialTheme.colorScheme.surface,
-                                RoundedCornerShape(14.dp),
+                                MaterialTheme.shapes.medium,
                             ),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -399,7 +410,7 @@ private fun ImportTabContent(
                     val count = summary?.photoCount ?: photoCounts[trip.id] ?: 0
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     ) {
                         Column(
@@ -413,7 +424,7 @@ private fun ImportTabContent(
                                 TripCollageCover(
                                     thumbnails = summary?.collageThumbnails.orEmpty(),
                                     totalPhotoCount = count,
-                                    modifier = Modifier.size(60.dp).clip(RoundedCornerShape(12.dp)),
+                                    modifier = Modifier.size(60.dp).clip(MaterialTheme.shapes.medium),
                                     showOverflowBadge = false,
                                 )
                                 Column(
@@ -453,7 +464,7 @@ private fun ImportTabContent(
 private fun EmptyTripCard(onCreateTrip: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         TrailCover(Modifier.fillMaxWidth().height(168.dp))
@@ -498,7 +509,7 @@ private fun EqualTripCard(
     Card(
         onClick = { if (editing) onRename() else onOpen() },
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         TripCollageCover(
