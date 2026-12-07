@@ -152,14 +152,14 @@ internal fun TrailMapScreen(
                 buildCurvedArc(
                     RoutePoint(fromAmap.latitude, fromAmap.longitude),
                     RoutePoint(toAmap.latitude, toAmap.longitude),
-                    steps = 24,
+                    steps = 36,
                     curvature = 0.14,
                 )
             } else {
                 buildCurvedArc(
                     RoutePoint(seg.from.latitude, seg.from.longitude),
                     RoutePoint(seg.to.latitude, seg.to.longitude),
-                    steps = 24,
+                    steps = 36,
                     curvature = 0.14,
                 )
             }
@@ -176,14 +176,14 @@ internal fun TrailMapScreen(
                     buildCurvedArc(
                         RoutePoint(fromAmap.latitude, fromAmap.longitude),
                         RoutePoint(toAmap.latitude, toAmap.longitude),
-                        steps = 24,
+                        steps = 36,
                         curvature = 0.14,
                     )
                 } else {
                     buildCurvedArc(
                         RoutePoint(a.center.latitude, a.center.longitude),
                         RoutePoint(b.center.latitude, b.center.longitude),
-                        steps = 24,
+                        steps = 36,
                         curvature = 0.14,
                     )
                 }
@@ -208,13 +208,14 @@ internal fun TrailMapScreen(
         }
     }
 
+    val playbackSchedule = remember(playbackLegs) { buildPlaybackSchedule(playbackLegs) }
     var playbackOpen by remember { mutableStateOf(false) }
     var playbackPlaying by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
     var playbackElapsedMs by remember { mutableLongStateOf(0L) }
-    val playbackTotalMs = remember(playbackLegs.size) { totalPlaybackDurationMs(playbackLegs.size) }
+    val playbackTotalMs = playbackSchedule.totalDurationMs
 
-    LaunchedEffect(playbackLegs.map { it.segment.identity }) {
+    LaunchedEffect(playbackLegs.map { it.segment.identity }, playbackTotalMs) {
         if (playbackLegs.isEmpty()) {
             playbackOpen = false
             playbackPlaying = false
@@ -227,11 +228,13 @@ internal fun TrailMapScreen(
     LaunchedEffect(playbackPlaying, playbackSpeed, playbackTotalMs) {
         if (!playbackPlaying || playbackTotalMs <= 0L) return@LaunchedEffect
         var lastFrameNanos = withFrameNanos { it }
+        var elapsedExactMs = playbackElapsedMs.toDouble()
         while (playbackPlaying) {
             val nowNanos = withFrameNanos { it }
-            val deltaMs = (((nowNanos - lastFrameNanos) / 1_000_000.0) * playbackSpeed).toLong().coerceIn(0L, 120L)
+            val deltaMs = (((nowNanos - lastFrameNanos) / 1_000_000.0) * playbackSpeed).coerceIn(0.0, 120.0)
             lastFrameNanos = nowNanos
-            val next = (playbackElapsedMs + deltaMs).coerceAtMost(playbackTotalMs)
+            elapsedExactMs = (elapsedExactMs + deltaMs).coerceAtMost(playbackTotalMs.toDouble())
+            val next = elapsedExactMs.toLong().coerceAtMost(playbackTotalMs)
             playbackElapsedMs = next
             if (next >= playbackTotalMs) {
                 playbackPlaying = false
@@ -239,9 +242,9 @@ internal fun TrailMapScreen(
         }
     }
 
-    val playbackFrame = remember(playbackOpen, playbackLegs, playbackElapsedMs) {
-        if (playbackOpen && playbackLegs.isNotEmpty()) {
-            samplePlaybackFrame(playbackLegs, playbackElapsedMs)
+    val playbackFrame = remember(playbackOpen, playbackSchedule, playbackElapsedMs) {
+        if (playbackOpen && playbackSchedule.entries.isNotEmpty()) {
+            samplePlaybackFrame(playbackSchedule, playbackElapsedMs)
         } else {
             null
         }

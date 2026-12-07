@@ -29,9 +29,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -124,6 +126,9 @@ internal fun OsmTrailView(
     var zoom by remember { mutableDoubleStateOf(13.0) }
     var cameraInitialized by remember { mutableStateOf(false) }
     var tileVersion by remember { mutableIntStateOf(0) }
+    var lastPlaybackElapsedMs by remember { mutableLongStateOf(-1L) }
+    var lastPlaybackNanos by remember { mutableLongStateOf(0L) }
+    var wasPlaybackFinished by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -209,11 +214,64 @@ internal fun OsmTrailView(
             }
         }
 
-        // Smooth camera follow during trail playback, zooming back to fit all groups upon completion.
-        LaunchedEffect(playbackFrame?.headPoint, playbackFrame?.finished) {
-            val frame = playbackFrame ?: return@LaunchedEffect
-            if (frame.finished && groups.isNotEmpty() && widthPx > 1.0 && heightPx > 1.0) {
-                val target = computeFitCamera(
+        // Frame-rate-independent smooth camera follow with leg-aware zoom during playback,
+        // easing gently back to the full trip overview upon completion.
+        LaunchedEffect(playbackFrame?.elapsedMs, playbackFrame?.finished, playbackFrame == null) {
+            val frame = playbackFrame
+            if (frame == null) {
+                lastPlaybackElapsedMs = -1L
+                lastPlaybackNanos = 0L
+                wasPlaybackFinished = false
+                return@LaunchedEffect
+            }
+            if (frame.finished) {
+                if (!wasPlaybackFinished && groups.isNotEmpty() && widthPx > 1.0 && heightPx > 1.0) {
+                    wasPlaybackFinished = true
+                    lastPlaybackElapsedMs = frame.elapsedMs
+                    lastPlaybackNanos = 0L
+                    val target = computeFitCamera(
+                        points = groups.map { it.center },
+                        viewportWidthPx = widthPx,
+                        viewportHeightPx = heightPx,
+                        paddingPx = 76.0 * density,
+                        minZoom = OSM_MIN_ZOOM,
+                        maxZoom = 16.5,
+                        tileSize = tileSizePx,
+                    )
+                    var prevNanos = withFrameNanos { it }
+                    var elapsedSec = 0.0
+                    while (elapsedSec < 0.65) {
+                        val nowNanos = withFrameNanos { it }
+                        val dtSec = ((nowNanos - prevNanos) / 1_000_000_000.0).coerceIn(0.001, 0.05)
+                        prevNanos = nowNanos
+                        elapsedSec += dtSec
+                        val alpha = exponentialDampFactor(6.0, dtSec)
+                        center = Wgs84(
+                            latitude = center.latitude + (target.center.latitude - center.latitude) * alpha,
+                            longitude = center.longitude + (target.center.longitude - center.longitude) * alpha,
+                        )
+                        zoom += (target.zoom - zoom) * alpha
+                    }
+                    center = target.center
+                    zoom = target.zoom
+                }
+                return@LaunchedEffect
+            }
+
+            wasPlaybackFinished = false
+            if (frame.elapsedMs == lastPlaybackElapsedMs) return@LaunchedEffect
+            val head = frame.headPoint ?: return@LaunchedEffect
+            val nowNanos = System.nanoTime()
+            val dtSec = if (lastPlaybackNanos == 0L || nowNanos - lastPlaybackNanos > 200_000_000L) {
+                0.016
+            } else {
+                ((nowNanos - lastPlaybackNanos) / 1_000_000_000.0).coerceIn(0.001, 0.05)
+            }
+            lastPlaybackNanos = nowNanos
+            lastPlaybackElapsedMs = frame.elapsedMs
+
+            val overviewZoom = if (groups.size >= 2 && widthPx > 1.0 && heightPx > 1.0) {
+                computeFitCamera(
                     points = groups.map { it.center },
                     viewportWidthPx = widthPx,
                     viewportHeightPx = heightPx,
@@ -221,17 +279,28 @@ internal fun OsmTrailView(
                     minZoom = OSM_MIN_ZOOM,
                     maxZoom = 16.5,
                     tileSize = tileSizePx,
-                )
-                center = target.center
-                zoom = target.zoom
+                ).zoom
             } else {
-                val head = frame.headPoint ?: return@LaunchedEffect
-                val blend = 0.14
-                center = Wgs84(
-                    latitude = center.latitude + (head.latitude - center.latitude) * blend,
-                    longitude = center.longitude + (head.longitude - center.longitude) * blend,
-                )
+                zoom
             }
+            val targetZoom = playbackTargetZoomForLeg(
+                legDistanceMeters = frame.legDistanceMeters,
+                tripOverviewZoom = overviewZoom,
+                latitude = head.latitude,
+                viewportWidthPx = widthPx,
+                tileSizePx = tileSizePx,
+            )
+            val next = stepPlaybackCamera(
+                current = PlaybackCameraState(center.latitude, center.longitude, zoom),
+                head = head,
+                legMidpoint = frame.legMidpoint,
+                targetZoom = targetZoom,
+                dtSec = dtSec,
+                viewportWidthPx = widthPx,
+                tileSizePx = tileSizePx,
+            )
+            center = Wgs84(next.latitude, next.longitude)
+            zoom = next.zoom.coerceIn(OSM_MIN_ZOOM, OSM_MAX_ZOOM)
         }
 
         val activeSourceId = if (googleTileSession != null) "google-roadmap" else tileSource.cacheDirName
