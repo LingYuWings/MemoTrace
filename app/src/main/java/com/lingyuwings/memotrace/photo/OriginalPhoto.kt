@@ -10,24 +10,42 @@ import java.io.IOException
 /**
  * Where to read a selected photo from.
  *
- * @property readUri URI used for bytes, thumbnail and EXIF. Points at the unredacted original when possible.
+ * @property readUri URI preferred for bytes, thumbnail and EXIF (unredacted original when possible).
+ * @property fallbackUri Original picked URI used if [readUri] cannot be opened with setRequireOriginal().
  * @property mediaUri Equivalent MediaStore item, used for optional columns such as DATE_TAKEN.
- * @property original True when [readUri] was opened with setRequireOriginal(), so missing GPS is genuine.
+ * @property original True when [readUri] points at a setRequireOriginal() URI, so missing GPS is genuine.
  */
-internal data class PhotoSource(val readUri: Uri, val mediaUri: Uri?, val original: Boolean)
+internal data class PhotoSource(
+    val readUri: Uri,
+    val fallbackUri: Uri,
+    val mediaUri: Uri?,
+    val original: Boolean,
+) {
+    fun asFallback(): PhotoSource = if (!original && readUri == fallbackUri) {
+        this
+    } else {
+        copy(readUri = fallbackUri, original = false)
+    }
+}
 
-internal fun resolvePhotoSource(context: Context, uri: Uri): PhotoSource {
-    val resolver = context.contentResolver
+internal fun resolvePhotoSource(
+    context: Context,
+    uri: Uri,
+    canReadOriginalLocation: Boolean = MediaAccess.canReadOriginalLocation(context),
+    verifyReadable: Boolean = true,
+): PhotoSource {
     val mediaUri = toMediaStoreUri(context, uri)
-    if (mediaUri != null && MediaAccess.canReadOriginalLocation(context)) {
+    if (mediaUri != null && canReadOriginalLocation) {
         val original = try {
             MediaStore.setRequireOriginal(mediaUri)
         } catch (_: RuntimeException) {
             null
         }
-        if (original != null && canOpen(resolver, original)) return PhotoSource(original, mediaUri, true)
+        if (original != null && (!verifyReadable || canOpen(context.contentResolver, original))) {
+            return PhotoSource(readUri = original, fallbackUri = uri, mediaUri = mediaUri, original = true)
+        }
     }
-    return PhotoSource(uri, mediaUri, false)
+    return PhotoSource(readUri = uri, fallbackUri = uri, mediaUri = mediaUri, original = false)
 }
 
 /**

@@ -1,6 +1,5 @@
 <resources>
     <string name="photo_add">添加照片</string>
-    <string name="photo_route_list">路段清单</string>
     <string name="photo_open_files">从文件选择原图</string>
     <string name="photo_picker_missing">此设备没有可用的照片或文件选择器</string>
     <string name="photo_choose_trip">选择要添加照片的旅行</string>
@@ -61,6 +60,7 @@
     <string name="photo_wgs84">请输入 WGS84 经纬度</string>
     <string name="photo_location_save_failed">地点保存失败，请重试</string>
     <string name="photo_importing">正在导入照片</string>
+    <string name="photo_importing_progress">正在导入照片 %1$d / %2$d</string>
     <string name="photo_import_summary">已添加 %1$d 张 · 跳过 %2$d 张 · 失败 %3$d 张</string>
     <string name="photo_import_failed">导入暂未完成，请重试</string>
     <string name="photo_import_unsupported">不支持的图片 %d 张</string>

@@ -1,6 +1,5 @@
 package com.lingyuwings.memotrace.map
 
-import android.content.Context
 import com.lingyuwings.memotrace.R
 
 /** Key-free Web Mercator raster tile sources usable without a map vendor API key. */
@@ -28,7 +27,7 @@ enum class FreeMapTileSource(
     }
 }
 
-/** Online map and route planning provider selectable in settings. */
+/** Online map basemap provider selectable in settings. */
 enum class MapProvider {
     Amap,
     Esri,
@@ -36,7 +35,7 @@ enum class MapProvider {
     Google,
     ;
 
-    /** True when the provider supports online maps + route planning with a user API key. */
+    /** True when the provider uses a keyed map SDK or tile API. */
     val isImplemented: Boolean
         get() = this == Amap || this == Google
 
@@ -59,7 +58,7 @@ enum class MapProvider {
     }
 }
 
-/** User-provided API keys persisted locally per map provider. */
+/** User-provided API keys persisted locally per keyed map basemap provider. */
 data class MapApiKeys(
     val amap: String = "",
     val google: String = "",
@@ -91,78 +90,16 @@ fun maskMapApiKey(key: String): String {
     }
 }
 
-/** Provider-neutral geographic coordinate in the active provider's map coordinate system. */
+/** Geographic coordinate in the active map's coordinate system (GCJ-02 for AMap, WGS84 for tiles). */
 data class RoutePoint(val latitude: Double, val longitude: Double)
 
 internal sealed interface MapCameraAction {
     data object ZoomIn : MapCameraAction
     data object ZoomOut : MapCameraAction
     data object FitAll : MapCameraAction
-    data class FocusGcj02(val latitude: Double, val longitude: Double, val label: String) : MapCameraAction
 }
 
 internal data class MapCameraCommand(
     val action: MapCameraAction,
     val nonce: Int,
 )
-
-/** One candidate route/transit option returned by a map provider. */
-internal data class RouteOption(
-    val lines: List<List<RoutePoint>>,
-    val distanceMeters: Int = 0,
-    val durationSeconds: Int = 0,
-    val costYuan: Float? = null,
-    val fareText: String? = null,
-    val summary: String = "",
-    val steps: List<String> = emptyList(),
-)
-
-internal sealed interface RoutePlanResult {
-    data class Success(val options: List<RouteOption>) : RoutePlanResult {
-        val primary: RouteOption get() = options.first()
-        val lines: List<List<RoutePoint>> get() = primary.lines
-    }
-    data class NoRoute(val errorCode: Int? = null) : RoutePlanResult
-    data class Authentication(val errorCode: Int? = null) : RoutePlanResult
-    data class QuotaExceeded(val errorCode: Int? = null) : RoutePlanResult
-    data class OverRange(val errorCode: Int? = null) : RoutePlanResult
-    data object ProviderUnavailable : RoutePlanResult
-    data class Failed(val errorCode: Int? = null) : RoutePlanResult
-}
-
-internal interface TrailRoutePlanner {
-    suspend fun plan(
-        context: Context,
-        key: String,
-        segment: PhotoSegment,
-        mode: RouteMode,
-    ): RoutePlanResult
-}
-
-internal object UnavailableRoutePlanner : TrailRoutePlanner {
-    override suspend fun plan(
-        context: Context,
-        key: String,
-        segment: PhotoSegment,
-        mode: RouteMode,
-    ): RoutePlanResult = RoutePlanResult.ProviderUnavailable
-}
-
-internal fun routePlannerFor(provider: MapProvider): TrailRoutePlanner = when (provider) {
-    MapProvider.Amap -> AmapRoutePlanner
-    MapProvider.Google -> GoogleRoutePlanner
-    MapProvider.Esri, MapProvider.OpenStreetMap -> UnavailableRoutePlanner
-}
-
-internal suspend fun queryProviderRoutes(
-    context: Context,
-    provider: MapProvider,
-    key: String,
-    fromWgs84: Wgs84,
-    toWgs84: Wgs84,
-    mode: RouteMode,
-): RoutePlanResult = when (provider) {
-    MapProvider.Amap -> queryAmapRoutes(context, key, fromWgs84, toWgs84, mode)
-    MapProvider.Google -> queryGoogleRoutes(key, fromWgs84, toWgs84, mode)
-    MapProvider.Esri, MapProvider.OpenStreetMap -> RoutePlanResult.ProviderUnavailable
-}

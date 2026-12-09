@@ -134,7 +134,7 @@ internal fun applyDragSelectionRange(
     anchorIndex: Int,
     currentIndex: Int,
     selectMode: Boolean,
-    maxSelection: Int,
+    maxSelection: Int = Int.MAX_VALUE,
 ): DragSelectionResult {
     if (orderedIds.isEmpty()) return DragSelectionResult(initialSelection, hitLimit = false)
     val clampedAnchor = anchorIndex.coerceIn(0, orderedIds.lastIndex)

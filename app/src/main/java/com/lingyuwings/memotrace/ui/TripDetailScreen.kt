@@ -6,10 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -18,7 +16,6 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -45,10 +42,8 @@ import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.map.PhotoPlaceGroup
-import com.lingyuwings.memotrace.map.RouteSegmentsScreen
 import com.lingyuwings.memotrace.map.TrailMapScreen
 import com.lingyuwings.memotrace.map.buildPhotoPlaceGroups
-import com.lingyuwings.memotrace.map.rememberTrailRouteSession
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.trip.PlaceGroupLabel
 import com.lingyuwings.memotrace.trip.Trip
@@ -77,7 +72,6 @@ internal fun TripDetailScreen(
 ) {
     val trip = trips?.firstOrNull { it.id == tripId }
     var page by rememberSaveable(tripId) { mutableStateOf(TripPage.Timeline) }
-    var showSegments by rememberSaveable(tripId) { mutableStateOf(false) }
     var editingPhotoId by rememberSaveable(tripId) { mutableStateOf<Long?>(null) }
     var selectedGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
     var mapFocusGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
@@ -85,9 +79,8 @@ internal fun TripDetailScreen(
     val unlocatedCount = remember(photos, placeGroups) {
         photos.size - placeGroups.sumOf { it.photos.size }
     }
-    val apiKey = userApiKeys.forProvider(mapProvider)
-    val session = rememberTrailRouteSession(photos, onlineMapEnabled, apiKey, mapProvider, tripId = tripId)
-    val importing = importState == PhotoImportState.Running
+    val mapApiKey = userApiKeys.forProvider(mapProvider)
+    val importing = importState is PhotoImportState.Running
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -156,16 +149,6 @@ internal fun TripDetailScreen(
                                     onClick = {
                                         menuExpanded = false
                                         onOpenFiles()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.photo_route_list)) },
-                                    leadingIcon = {
-                                        Icon(painterResource(R.drawable.ic_route), contentDescription = null)
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        showSegments = true
                                     },
                                 )
                             }
@@ -243,11 +226,10 @@ internal fun TripDetailScreen(
                                 photos = photos,
                                 groups = placeGroups,
                                 onlineMapEnabled = onlineMapEnabled,
-                                apiKey = apiKey,
+                                apiKey = mapApiKey,
                                 onOpenSettings = onOpenSettings,
                                 modifier = Modifier.fillMaxSize(),
                                 mapProvider = mapProvider,
-                                session = session,
                                 focusGroupKey = mapFocusGroupKey,
                                 onFocusConsumed = { mapFocusGroupKey = null },
                                 onOpenGroup = { group ->
@@ -265,22 +247,6 @@ internal fun TripDetailScreen(
         }
     }
 
-    if (showSegments) {
-        ModalBottomSheet(onDismissRequest = { showSegments = false }) {
-            RouteSegmentsScreen(
-                photos = photos,
-                onlineMapEnabled = onlineMapEnabled,
-                apiKey = apiKey,
-                onOpenSettings = {
-                    showSegments = false
-                    onOpenSettings()
-                },
-                modifier = Modifier.fillMaxHeight(0.72f).navigationBarsPadding(),
-                mapProvider = mapProvider,
-                session = session,
-            )
-        }
-    }
     val editingPhoto = photos.firstOrNull { it.id == editingPhotoId }
     if (editingPhoto != null) {
         PhotoLocationDialog(

@@ -33,8 +33,38 @@ internal data class PhotoPlaceGroup(
     val customName: String?,
     val center: Wgs84,
     val photos: List<TripPhoto>,
+    val routeAnchor: Wgs84 = center,
 ) {
     val coverPhoto: TripPhoto get() = photos.first()
+}
+
+/**
+ * Resolved origin/destination WGS84 endpoints for planning a route between two photo place groups.
+ * Prefers the actual chronological leave-A -> arrive-B photo segment when one exists, otherwise
+ * uses each group's real photographed medoid anchor rather than an empty geometric centroid.
+ */
+internal data class ResolvedGroupEndpoints(
+    val from: Wgs84,
+    val to: Wgs84,
+    val matchingSegment: PhotoSegment?,
+)
+
+internal fun resolveGroupPairEndpoints(
+    fromGroup: PhotoPlaceGroup,
+    toGroup: PhotoPlaceGroup,
+    segments: List<PhotoSegment>,
+): ResolvedGroupEndpoints {
+    val fromIds = fromGroup.photos.mapTo(HashSet()) { it.id }
+    val toIds = toGroup.photos.mapTo(HashSet()) { it.id }
+    val direct = segments.firstOrNull { it.fromId in fromIds && it.toId in toIds }
+    if (direct != null) {
+        return ResolvedGroupEndpoints(from = direct.from, to = direct.to, matchingSegment = direct)
+    }
+    return ResolvedGroupEndpoints(
+        from = fromGroup.routeAnchor,
+        to = toGroup.routeAnchor,
+        matchingSegment = null,
+    )
 }
 
 /** One or more [PhotoPlaceGroup]s merged on screen at a given map zoom level. */
@@ -118,12 +148,14 @@ internal fun buildPhotoPlaceGroups(
                 ?.first
         }
         if (nearbyLabel != null) usedLabelIds.add(nearbyLabel.id)
+        val anchor = group.coords.minByOrNull { distanceBetween(it, group.center) } ?: group.center
         PhotoPlaceGroup(
             key = nearbyLabel?.groupKey ?: defaultKey,
             index = idx + 1,
             customName = nearbyLabel?.name?.takeIf { it.isNotBlank() },
             center = group.center,
             photos = group.members.toList(),
+            routeAnchor = anchor,
         )
     }
 }

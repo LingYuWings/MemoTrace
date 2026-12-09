@@ -97,11 +97,15 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
     fun observeGroupLabels(tripId: Long) = database.placeGroupLabelDao().observeLabels(tripId)
 
     fun importPhotos(tripId: Long, uris: List<Uri>) {
-        if (uris.isEmpty() || mutableImports.value[tripId] == PhotoImportState.Running) return
-        mutableImports.value += tripId to PhotoImportState.Running
+        if (uris.isEmpty() || mutableImports.value[tripId] is PhotoImportState.Running) return
+        val total = uris.size
+        mutableImports.value += tripId to PhotoImportState.Running(processed = 0, total = total)
         viewModelScope.launch {
             val status = try {
-                PhotoImportState.Completed(importer.importPhotos(tripId, uris))
+                val result = importer.importPhotos(tripId, uris) { processed, expectedTotal ->
+                    mutableImports.value += tripId to PhotoImportState.Running(processed = processed, total = expectedTotal)
+                }
+                PhotoImportState.Completed(result)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -160,7 +164,7 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 sealed interface PhotoImportState {
-    data object Running : PhotoImportState
+    data class Running(val processed: Int = 0, val total: Int = 0) : PhotoImportState
     data object Failed : PhotoImportState
     data class Completed(val result: PhotoImportResult) : PhotoImportState
 }

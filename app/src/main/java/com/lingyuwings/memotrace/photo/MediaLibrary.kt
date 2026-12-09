@@ -1,6 +1,5 @@
 package com.lingyuwings.memotrace.photo
 
-import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
@@ -39,6 +38,7 @@ suspend fun loadLibraryImages(context: Context): List<LibraryImage> = withContex
             val addedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
             val bucketIdColumn = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
             val bucketNameColumn = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            val collectionPrefix = "$collection/"
             buildList(cursor.count) {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
@@ -57,7 +57,7 @@ suspend fun loadLibraryImages(context: Context): List<LibraryImage> = withContex
                     add(
                         LibraryImage(
                             id = id,
-                            contentUri = ContentUris.withAppendedId(collection, id).toString(),
+                            contentUri = "$collectionPrefix$id",
                             takenAtMillis = taken ?: added,
                             bucketId = bucketId,
                             bucketName = bucketName,

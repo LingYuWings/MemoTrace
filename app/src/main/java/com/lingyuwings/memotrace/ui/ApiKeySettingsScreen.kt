@@ -64,7 +64,7 @@ import java.security.MessageDigest
 @Composable
 fun ApiKeySettingsScreen(
     userApiKeys: MapApiKeys,
-    onUserApiKeyChange: (MapProvider, String) -> Unit,
+    onMapApiKeyChange: (MapProvider, String) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -86,6 +86,16 @@ fun ApiKeySettingsScreen(
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
         showMessage(context.getString(R.string.settings_copied, label))
+    }
+
+    fun saveKey(provider: MapProvider, value: String) {
+        onMapApiKeyChange(provider, value)
+        showMessage(
+            context.getString(
+                if (value.isEmpty()) R.string.settings_api_key_cleared
+                else R.string.settings_api_key_saved_toast,
+            ),
+        )
     }
 
     Scaffold(
@@ -119,35 +129,19 @@ fun ApiKeySettingsScreen(
             ) {
                 ApiKeySection(title = stringResource(R.string.settings_api_key_inputs_section)) {
                     ApiKeyInputBlock(
-                        provider = MapProvider.Amap,
+                        keyId = MapProvider.Amap.name,
                         title = stringResource(R.string.settings_map_key_title_amap),
                         hint = stringResource(R.string.settings_map_key_dialog_hint_amap),
                         savedKey = userApiKeys.amap,
-                        onSave = { value ->
-                            onUserApiKeyChange(MapProvider.Amap, value)
-                            showMessage(
-                                context.getString(
-                                    if (value.isEmpty()) R.string.settings_api_key_cleared
-                                    else R.string.settings_api_key_saved_toast,
-                                ),
-                            )
-                        },
+                        onSave = { saveKey(MapProvider.Amap, it) },
                     )
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     ApiKeyInputBlock(
-                        provider = MapProvider.Google,
+                        keyId = MapProvider.Google.name,
                         title = stringResource(R.string.settings_map_key_title_google),
                         hint = stringResource(R.string.settings_map_key_dialog_hint_google),
                         savedKey = userApiKeys.google,
-                        onSave = { value ->
-                            onUserApiKeyChange(MapProvider.Google, value)
-                            showMessage(
-                                context.getString(
-                                    if (value.isEmpty()) R.string.settings_api_key_cleared
-                                    else R.string.settings_api_key_saved_toast,
-                                ),
-                            )
-                        },
+                        onSave = { saveKey(MapProvider.Google, it) },
                     )
                 }
 
@@ -178,78 +172,30 @@ fun ApiKeySettingsScreen(
                 }
 
                 ApiKeySection(title = stringResource(R.string.settings_api_key_tutorial_section)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        val steps = listOf(
+                    TutorialStepsCardContent(
+                        steps = listOf(
                             R.string.settings_api_key_step_1,
                             R.string.settings_api_key_step_2,
                             R.string.settings_api_key_step_3,
                             R.string.settings_api_key_step_4,
                             R.string.settings_api_key_step_5,
-                        )
-                        steps.forEachIndexed { index, textRes ->
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Text(
-                                    text = "${index + 1}.",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    text = stringResource(textRes),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = { uriHandler.openUri("https://console.amap.com/") },
-                            modifier = Modifier.padding(top = 4.dp),
-                        ) {
-                            Text(stringResource(R.string.settings_api_key_open_amap_console))
-                        }
-                    }
+                        ),
+                        actionLabelRes = R.string.settings_api_key_open_amap_console,
+                        onAction = { uriHandler.openUri("https://console.amap.com/") },
+                    )
                 }
 
                 ApiKeySection(title = stringResource(R.string.settings_api_key_google_tutorial_section)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        val googleSteps = listOf(
+                    TutorialStepsCardContent(
+                        steps = listOf(
                             R.string.settings_api_key_google_step_1,
                             R.string.settings_api_key_google_step_2,
                             R.string.settings_api_key_google_step_3,
                             R.string.settings_api_key_google_step_4,
-                        )
-                        googleSteps.forEachIndexed { index, textRes ->
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Text(
-                                    text = "${index + 1}.",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    text = stringResource(textRes),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = { uriHandler.openUri("https://console.cloud.google.com/google/maps-apis/overview") },
-                            modifier = Modifier.padding(top = 4.dp),
-                        ) {
-                            Text(stringResource(R.string.settings_api_key_open_google_console))
-                        }
-                    }
+                        ),
+                        actionLabelRes = R.string.settings_api_key_open_google_console,
+                        onAction = { uriHandler.openUri("https://console.cloud.google.com/google/maps-apis/overview") },
+                    )
                 }
 
                 ApiKeySection(title = stringResource(R.string.settings_api_key_nokey_section)) {
@@ -261,6 +207,42 @@ fun ApiKeySettingsScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TutorialStepsCardContent(
+    steps: List<Int>,
+    actionLabelRes: Int,
+    onAction: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        steps.forEachIndexed { index, textRes ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    text = "${index + 1}.",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(textRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        OutlinedButton(
+            onClick = onAction,
+            modifier = Modifier.padding(top = 4.dp),
+        ) {
+            Text(stringResource(actionLabelRes))
         }
     }
 }
@@ -286,14 +268,14 @@ private fun ApiKeySection(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun ApiKeyInputBlock(
-    provider: MapProvider,
+    keyId: String,
     title: String,
     hint: String,
     savedKey: String,
     onSave: (String) -> Unit,
 ) {
-    var draft by rememberSaveable(provider.name, savedKey) { mutableStateOf(savedKey) }
-    var visible by rememberSaveable(provider.name) { mutableStateOf(false) }
+    var draft by rememberSaveable(keyId, savedKey) { mutableStateOf(savedKey) }
+    var visible by rememberSaveable(keyId) { mutableStateOf(false) }
     val masked = maskMapApiKey(savedKey)
     val cleanedDraft = normalizeMapApiKey(draft)
 

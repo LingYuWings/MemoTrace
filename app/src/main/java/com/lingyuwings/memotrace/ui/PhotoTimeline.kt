@@ -75,6 +75,8 @@ import com.lingyuwings.memotrace.photo.photoThumbnailFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 private enum class PhotoFilter { All, Located, Unlocated }
@@ -579,9 +581,11 @@ private fun SelectionCheckCircle(
     }
 }
 
-private val photoThumbnailCache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+private val photoThumbnailCache = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
 }
+
+private val timelineThumbSemaphore = Semaphore(6)
 
 @Composable
 internal fun PhotoThumbnail(
@@ -612,9 +616,17 @@ internal fun PhotoThumbnailFile(
     ) {
         if (value == null) {
             value = withContext(Dispatchers.IO) {
-                BitmapFactory.decodeFile(photoThumbnailFile(context, fileName).path)?.also {
-                    photoThumbnailCache.put(fileName, it)
-                }?.asImageBitmap()
+                timelineThumbSemaphore.withPermit {
+                    photoThumbnailCache.get(fileName)?.let { return@withPermit it.asImageBitmap() }
+                    val options = BitmapFactory.Options().apply {
+                        if (fileName.endsWith(".jpg", ignoreCase = true) || fileName.endsWith(".jpeg", ignoreCase = true)) {
+                            inPreferredConfig = Bitmap.Config.RGB_565
+                        }
+                    }
+                    BitmapFactory.decodeFile(photoThumbnailFile(context, fileName).path, options)?.also {
+                        photoThumbnailCache.put(fileName, it)
+                    }?.asImageBitmap()
+                }
             }
         }
     }
@@ -633,9 +645,17 @@ internal fun PhotoImportStatus(state: PhotoImportState?) {
     val modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         .semantics { liveRegion = LiveRegionMode.Polite }
     when (state) {
-        PhotoImportState.Running -> Column(modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.photo_importing))
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+        is PhotoImportState.Running -> Column(modifier.fillMaxWidth()) {
+            if (state.total > 0) {
+                Text(stringResource(R.string.photo_importing_progress, state.processed.coerceAtMost(state.total), state.total))
+                LinearProgressIndicator(
+                    progress = { (state.processed.toFloat() / state.total.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+            } else {
+                Text(stringResource(R.string.photo_importing))
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+            }
         }
         is PhotoImportState.Completed -> {
             val result = state.result

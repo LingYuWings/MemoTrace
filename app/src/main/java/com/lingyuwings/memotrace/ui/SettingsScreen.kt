@@ -140,6 +140,7 @@ internal fun SettingsContent(
                     }
                 }
             }
+
             SettingsSection(title = stringResource(R.string.settings_map)) {
                 Row(
                     modifier = Modifier.fillMaxWidth()
@@ -190,7 +191,7 @@ internal fun SettingsContent(
                             selected = provider == mapProvider,
                             onSelect = {
                                 if (provider == mapProvider) return@MapProviderOption
-                                if (onlineMapEnabled && (provider == MapProvider.Amap || provider == MapProvider.Google)) {
+                                if (onlineMapEnabled && provider.requiresApiKey) {
                                     disclosureTarget = provider.name
                                 } else {
                                     onMapProviderChange(provider)
@@ -201,11 +202,12 @@ internal fun SettingsContent(
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 ApiKeyEntryRow(
-                    provider = mapProvider,
-                    userKey = userApiKeys.forProvider(mapProvider),
+                    mapProvider = mapProvider,
+                    apiKey = userApiKeys.forProvider(mapProvider),
                     onClick = onOpenApiKeySettings,
                 )
             }
+
             if (version != null) {
                 Text(
                     text = stringResource(R.string.settings_version, version),
@@ -219,12 +221,18 @@ internal fun SettingsContent(
 
     val pendingProvider = disclosureTarget?.let(MapProvider::fromName)
     if (pendingProvider != null) {
-        val (providerTextRes, dataTextRes, privacyUrl, privacyLinkRes) = when (pendingProvider) {
+        val disclosure = when (pendingProvider) {
             MapProvider.Amap -> Quad(
                 R.string.settings_map_disclosure_provider,
                 R.string.settings_map_disclosure_data,
                 "https://lbs.amap.com/pages/privacy/",
                 R.string.settings_map_privacy_link,
+            )
+            MapProvider.Google -> Quad(
+                R.string.settings_google_disclosure_provider,
+                R.string.settings_google_disclosure_data,
+                "https://cloud.google.com/maps-platform/terms/",
+                R.string.settings_google_privacy_link,
             )
             MapProvider.Esri -> Quad(
                 R.string.settings_esri_disclosure_provider,
@@ -238,12 +246,6 @@ internal fun SettingsContent(
                 "https://osmfoundation.org/wiki/Privacy_Policy",
                 R.string.settings_osm_privacy_link,
             )
-            MapProvider.Google -> Quad(
-                R.string.settings_google_disclosure_provider,
-                R.string.settings_google_disclosure_data,
-                "https://cloud.google.com/maps-platform/terms/",
-                R.string.settings_google_privacy_link,
-            )
         }
         AlertDialog(
             onDismissRequest = { disclosureTarget = null },
@@ -253,10 +255,10 @@ internal fun SettingsContent(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(stringResource(providerTextRes))
-                    Text(stringResource(dataTextRes))
-                    TextButton(onClick = { uriHandler.openUri(privacyUrl) }) {
-                        Text(stringResource(privacyLinkRes))
+                    Text(stringResource(disclosure.first))
+                    Text(stringResource(disclosure.second))
+                    TextButton(onClick = { uriHandler.openUri(disclosure.third) }) {
+                        Text(stringResource(disclosure.fourth))
                     }
                 }
             },
@@ -282,23 +284,27 @@ private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, v
 
 @Composable
 private fun ApiKeyEntryRow(
-    provider: MapProvider,
-    userKey: String,
+    mapProvider: MapProvider,
+    apiKey: String,
     onClick: () -> Unit,
 ) {
-    val masked = maskMapApiKey(userKey)
     val providerName = stringResource(
-        when (provider) {
+        when (mapProvider) {
             MapProvider.Amap -> R.string.settings_map_provider_amap
             MapProvider.Esri -> R.string.settings_map_provider_esri
             MapProvider.OpenStreetMap -> R.string.settings_map_provider_osm
             MapProvider.Google -> R.string.settings_map_provider_google
         },
     )
-    val subtitle = when {
-        !provider.requiresApiKey -> stringResource(R.string.settings_api_key_entry_free_mode, providerName)
-        masked.isNotEmpty() -> stringResource(R.string.settings_api_key_entry_configured, providerName, masked)
-        else -> stringResource(R.string.settings_api_key_entry_empty, providerName)
+    val subtitle = if (!mapProvider.requiresApiKey) {
+        stringResource(R.string.settings_api_key_entry_free_mode, providerName)
+    } else {
+        val masked = maskMapApiKey(apiKey)
+        if (masked.isNotEmpty()) {
+            stringResource(R.string.settings_api_key_entry_configured, providerName, masked)
+        } else {
+            stringResource(R.string.settings_api_key_entry_empty, providerName)
+        }
     }
     Row(
         modifier = Modifier.fillMaxWidth()
