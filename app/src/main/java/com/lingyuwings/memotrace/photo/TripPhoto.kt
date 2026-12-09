@@ -6,6 +6,7 @@ import androidx.room.ForeignKey
 import androidx.room.Ignore
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import com.lingyuwings.memotrace.trip.Trip
@@ -90,6 +91,9 @@ abstract class TripPhotoDao {
     @Query("SELECT COUNT(*) FROM trip_photos WHERE tripId = :tripId")
     abstract suspend fun count(tripId: Long): Int
 
+    @Query("SELECT * FROM trip_photos WHERE tripId = :tripId")
+    abstract suspend fun findAllByTrip(tripId: Long): List<TripPhoto>
+
     @Query("SELECT * FROM trip_photos WHERE tripId = :tripId AND sourceUri = :uri")
     abstract suspend fun findByUri(tripId: Long, uri: String): TripPhoto?
 
@@ -101,6 +105,9 @@ abstract class TripPhotoDao {
 
     @Insert
     abstract suspend fun insert(photo: TripPhoto): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertAll(photos: List<TripPhoto>): List<Long>
 
     @Query(
         """

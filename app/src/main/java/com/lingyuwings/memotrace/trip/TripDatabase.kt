@@ -43,11 +43,21 @@ interface TripDao {
     suspend fun deleteById(tripId: Long): Int
 }
 
-@Database(entities = [Trip::class, TripPhoto::class, PlaceGroupLabel::class], version = 3)
+@Database(
+    entities = [
+        Trip::class,
+        TripPhoto::class,
+        PlaceGroupLabel::class,
+        TripSegmentRoute::class,
+        CachedRouteQuery::class,
+    ],
+    version = 4,
+)
 abstract class TripDatabase : RoomDatabase() {
     abstract fun tripDao(): TripDao
     abstract fun photoDao(): TripPhotoDao
     abstract fun placeGroupLabelDao(): PlaceGroupLabelDao
+    abstract fun routeCacheDao(): RouteCacheDao
 
     companion object {
         private val migration1To2 = object : Migration(1, 2) {
@@ -106,6 +116,46 @@ abstract class TripDatabase : RoomDatabase() {
             }
         }
 
+        private val migration3To4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS trip_segment_routes (
+                        tripId INTEGER NOT NULL,
+                        segmentKey TEXT NOT NULL,
+                        mode TEXT NOT NULL,
+                        provider TEXT,
+                        selectedIndex INTEGER NOT NULL,
+                        optionsJson TEXT,
+                        updatedAtMillis INTEGER NOT NULL,
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        FOREIGN KEY(tripId) REFERENCES trips(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_trip_segment_routes_tripId_segmentKey " +
+                        "ON trip_segment_routes(tripId, segmentKey)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS route_search_cache (
+                        cacheKey TEXT NOT NULL,
+                        provider TEXT NOT NULL,
+                        mode TEXT NOT NULL,
+                        optionsJson TEXT NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL,
+                        PRIMARY KEY(cacheKey)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_route_search_cache_updatedAtMillis " +
+                        "ON route_search_cache(updatedAtMillis)",
+                )
+            }
+        }
+
         @Volatile
         private var instance: TripDatabase? = null
 
@@ -114,7 +164,7 @@ abstract class TripDatabase : RoomDatabase() {
                 context.applicationContext,
                 TripDatabase::class.java,
                 "memotrace.db",
-            ).addMigrations(migration1To2, migration2To3).build().also { instance = it }
+            ).addMigrations(migration1To2, migration2To3, migration3To4).build().also { instance = it }
         }
     }
 }

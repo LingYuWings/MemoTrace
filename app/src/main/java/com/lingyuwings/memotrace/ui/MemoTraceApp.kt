@@ -26,7 +26,6 @@ import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.photo.MediaAccess
-import com.lingyuwings.memotrace.photo.PhotoImporter
 import com.lingyuwings.memotrace.ui.theme.ThemeMode
 import com.lingyuwings.memotrace.ui.theme.standardFastEffects
 import com.lingyuwings.memotrace.ui.theme.standardNavigation
@@ -40,7 +39,7 @@ fun MemoTraceApp(
     mapProvider: MapProvider,
     onMapProviderChange: (MapProvider) -> Unit,
     userApiKeys: MapApiKeys,
-    onUserApiKeyChange: (MapProvider, String) -> Unit,
+    onMapApiKeyChange: (MapProvider, String) -> Unit,
     model: TripViewModel = viewModel(),
 ) {
     val controller = rememberNavController()
@@ -51,7 +50,7 @@ fun MemoTraceApp(
     val imports by model.imports.collectAsStateWithLifecycle()
     var pendingTripId by rememberSaveable { mutableStateOf<Long?>(null) }
     val photoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(50),
+        ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris ->
         pendingTripId?.let { model.importPhotos(it, uris) }
         pendingTripId = null
@@ -76,7 +75,7 @@ fun MemoTraceApp(
     val openSettings: () -> Unit = { controller.navigate("settings") { launchSingleTop = true } }
     val openApiKeySettings: () -> Unit = { controller.navigate("settings/api-key") { launchSingleTop = true } }
     val openPhotoFiles: (Long) -> Unit = { id ->
-        if (pendingTripId == null && imports[id] != PhotoImportState.Running) {
+        if (pendingTripId == null && imports[id] !is PhotoImportState.Running) {
             pendingTripId = id
             if (MediaAccess.hasAllAccess(context)) {
                 launchFilePicker()
@@ -86,7 +85,7 @@ fun MemoTraceApp(
         }
     }
     val launchSystemPicker: (Long) -> Unit = { id ->
-        if (pendingTripId == null && imports[id] != PhotoImportState.Running) {
+        if (pendingTripId == null && imports[id] !is PhotoImportState.Running) {
             pendingTripId = id
             try {
                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -97,7 +96,7 @@ fun MemoTraceApp(
         }
     }
     val addPhotos: (Long) -> Unit = { id ->
-        if (pendingTripId == null && imports[id] != PhotoImportState.Running) {
+        if (pendingTripId == null && imports[id] !is PhotoImportState.Running) {
             controller.navigate("trips/$id/album") { launchSingleTop = true }
         }
     }
@@ -198,7 +197,6 @@ fun MemoTraceApp(
         ) { entry ->
             val id = requireNotNull(entry.arguments).getLong("tripId")
             AlbumPickerScreen(
-                remaining = PhotoImporter.MAX_PHOTOS_PER_TRIP - (photoCounts[id] ?: 0),
                 onConfirm = { uris ->
                     model.importPhotos(id, uris)
                     controller.popBackStack()
@@ -226,7 +224,7 @@ fun MemoTraceApp(
         composable("settings/api-key") {
             ApiKeySettingsScreen(
                 userApiKeys = userApiKeys,
-                onUserApiKeyChange = onUserApiKeyChange,
+                onMapApiKeyChange = onMapApiKeyChange,
                 onBack = { controller.popBackStack() },
             )
         }

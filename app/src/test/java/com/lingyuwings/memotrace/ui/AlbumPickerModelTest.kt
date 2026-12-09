@@ -131,5 +131,17 @@ class AlbumPickerModelTest {
         )
         assertEquals(listOf(10L, 50L), deselect.selectedIds)
         assertFalse(deselect.hitLimit)
+
+        // Default maxSelection is unlimited so trips can select > 200 photos cleanly.
+        val manyIds = (1L..350L).toList()
+        val unlimited = applyDragSelectionRange(
+            orderedIds = manyIds,
+            initialSelection = emptyList(),
+            anchorIndex = 0,
+            currentIndex = manyIds.lastIndex,
+            selectMode = true,
+        )
+        assertEquals(350, unlimited.selectedIds.size)
+        assertFalse(unlimited.hitLimit)
     }
 }

@@ -126,6 +126,36 @@ class PlaceGroupsTest {
         assertEquals(original.longitude, roundTrip.longitude, 1e-6)
     }
 
+    @Test
+    fun groupEndpointsPreferChronologicalTransitionAndRealMedoidAnchor() {
+        val p1 = photo(id = 1, millis = 1_000L, lat = 30.25900, lon = 120.14800)
+        val p2 = photo(id = 2, millis = 2_000L, lat = 30.25940, lon = 120.14820)
+        val p3 = photo(id = 3, millis = 3_000L, lat = 30.24500, lon = 120.14800)
+        val p4 = photo(id = 4, millis = 4_000L, lat = 30.23000, lon = 120.14800)
+        val photos = listOf(p1, p2, p3, p4)
+        val groups = buildPhotoPlaceGroups(photos)
+        val trail = buildPhotoTrail(
+            photos.map { TrailPhoto(it.id, it.capturedAtMillis, Wgs84.from(it.latitude, it.longitude)) },
+        )
+
+        // Group 0's routeAnchor must be an actual photo coordinate, not an empty geometric midpoint.
+        val g0Coords = setOf(Wgs84(30.25900, 120.14800), Wgs84(30.25940, 120.14820))
+        assertTrue(groups[0].routeAnchor in g0Coords)
+
+        // Adjacent chronological groups 0 -> 1 use the exact leave-0 (p2) -> arrive-1 (p3) segment.
+        val adjacent = resolveGroupPairEndpoints(groups[0], groups[1], trail.segments)
+        assertEquals(Wgs84(30.25940, 120.14820), adjacent.from)
+        assertEquals(Wgs84(30.24500, 120.14800), adjacent.to)
+        assertEquals(2L, adjacent.matchingSegment?.fromId)
+        assertEquals(3L, adjacent.matchingSegment?.toId)
+
+        // Non-adjacent groups 0 -> 2 have no direct transition segment and use each group's real routeAnchor.
+        val nonAdjacent = resolveGroupPairEndpoints(groups[0], groups[2], trail.segments)
+        assertNull(nonAdjacent.matchingSegment)
+        assertEquals(groups[0].routeAnchor, nonAdjacent.from)
+        assertEquals(groups[2].routeAnchor, nonAdjacent.to)
+    }
+
     private fun photo(id: Long, millis: Long?, lat: Double?, lon: Double?) = TripPhoto(
         tripId = 1L,
         sourceUri = "content://media/$id",

@@ -62,10 +62,12 @@ class MainActivity : ComponentActivity() {
                     onMapProviderChange = {
                         mapProvider = it
                         settings.edit().putString("map_provider", it.name).apply()
-                        if (it != MapProvider.Amap) revokeAmapConsent(this)
+                        if (it != MapProvider.Amap) {
+                            revokeAmapConsent(this)
+                        }
                     },
                     userApiKeys = userApiKeys,
-                    onUserApiKeyChange = { provider, rawKey ->
+                    onMapApiKeyChange = { provider, rawKey ->
                         val cleaned = normalizeMapApiKey(rawKey)
                         userApiKeys = userApiKeys.withKey(provider, cleaned)
                         val prefKey = when (provider) {

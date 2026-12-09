@@ -110,6 +110,8 @@ import com.lingyuwings.memotrace.photo.MediaAccess
 import com.lingyuwings.memotrace.photo.loadLibraryImages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
@@ -125,7 +127,6 @@ import kotlin.math.abs
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AlbumPickerScreen(
-    remaining: Int,
     onConfirm: (List<Uri>) -> Unit,
     onUseSystemPicker: () -> Unit,
     onBack: () -> Unit,
@@ -156,13 +157,6 @@ internal fun AlbumPickerScreen(
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(message)
         }
-    }
-
-    fun showLimitMessage() {
-        showMessage(
-            if (remaining <= 0) context.getString(R.string.album_full)
-            else context.getString(R.string.album_limit, remaining),
-        )
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -235,14 +229,12 @@ internal fun AlbumPickerScreen(
     val latestChosen by rememberUpdatedState(chosen)
     val latestOrderedIds by rememberUpdatedState(orderedIds)
     val latestIndexById by rememberUpdatedState(indexById)
-    val latestRemaining by rememberUpdatedState(remaining)
 
     var dragActive by remember { mutableStateOf(false) }
     var dragInitialSelection by remember { mutableStateOf(emptyList<Long>()) }
     var dragAnchorIndex by remember { mutableIntStateOf(-1) }
     var dragLastIndex by remember { mutableIntStateOf(-1) }
     var dragSelectMode by remember { mutableStateOf(true) }
-    var dragLimitNotified by remember { mutableStateOf(false) }
     var dragPointerPos by remember { mutableStateOf(Offset.Zero) }
     var autoScrollSpeedPxPerSec by remember { mutableFloatStateOf(0f) }
     var lastDragEndUptimeMs by remember { mutableLongStateOf(0L) }
@@ -256,13 +248,8 @@ internal fun AlbumPickerScreen(
             anchorIndex = dragAnchorIndex,
             currentIndex = targetIndex,
             selectMode = dragSelectMode,
-            maxSelection = latestRemaining,
         )
         selected = result.selectedIds
-        if (result.hitLimit && !dragLimitNotified) {
-            dragLimitNotified = true
-            showLimitMessage()
-        }
     }
 
     LaunchedEffect(dragActive, autoScrollSpeedPxPerSec) {
@@ -371,13 +358,6 @@ internal fun AlbumPickerScreen(
                     if (requested) openSettings else requestAccess,
                 )
             }
-            if (remaining <= 0) {
-                Text(
-                    stringResource(R.string.album_full),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
             val list = filteredImages
             when {
                 list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -443,7 +423,6 @@ internal fun AlbumPickerScreen(
                                         dragAnchorIndex = anchorIdx
                                         dragLastIndex = -1
                                         dragSelectMode = shouldSelect
-                                        dragLimitNotified = false
                                         dragPointerPos = startOffset
                                         autoScrollSpeedPxPerSec = 0f
                                         dragActive = true
@@ -513,10 +492,8 @@ internal fun AlbumPickerScreen(
                                                 anchorIndex = 0,
                                                 currentIndex = dayIds.lastIndex,
                                                 selectMode = true,
-                                                maxSelection = remaining,
                                             )
                                             selected = res.selectedIds
-                                            if (res.hitLimit) showLimitMessage()
                                         }
                                     },
                                 )
@@ -536,9 +513,6 @@ internal fun AlbumPickerScreen(
                                         }
                                         selected = if (orderNumber != null) {
                                             chosen - image.id
-                                        } else if (chosen.size >= remaining) {
-                                            showLimitMessage()
-                                            chosen
                                         } else {
                                             chosen + image.id
                                         }
@@ -868,19 +842,24 @@ private fun LibraryThumb(
     }
 }
 
-private val thumbnailCache = object : LruCache<Long, Bitmap>(24 * 1024 * 1024) {
+private val thumbnailCache = object : LruCache<Long, Bitmap>(32 * 1024 * 1024) {
     override fun sizeOf(key: Long, value: Bitmap): Int = value.allocationByteCount
 }
 
+private val libraryThumbSemaphore = Semaphore(6)
+
 private suspend fun loadLibraryThumbnail(context: android.content.Context, image: LibraryImage): ImageBitmap? =
     withContext(Dispatchers.IO) {
-        try {
-            context.contentResolver.loadThumbnail(image.uri, Size(256, 256), null)
-                .also { thumbnailCache.put(image.id, it) }
-                .asImageBitmap()
-        } catch (_: IOException) {
-            null
-        } catch (_: RuntimeException) {
-            null
+        libraryThumbSemaphore.withPermit {
+            thumbnailCache.get(image.id)?.let { return@withPermit it.asImageBitmap() }
+            try {
+                context.contentResolver.loadThumbnail(image.uri, Size(192, 192), null)
+                    .also { thumbnailCache.put(image.id, it) }
+                    .asImageBitmap()
+            } catch (_: IOException) {
+                null
+            } catch (_: RuntimeException) {
+                null
+            }
         }
     }

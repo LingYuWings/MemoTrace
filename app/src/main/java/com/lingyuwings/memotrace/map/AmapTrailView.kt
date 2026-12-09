@@ -47,22 +47,18 @@ import kotlinx.coroutines.delay
 internal enum class MapLoadState { Loading, Ready, Failed }
 
 internal enum class TrailLineStyle(val argb: Int) {
-    Nearby(0xff505b65.toInt()),
-    Distant(0xff9c5b05.toInt()),
-    Reference(0xff007a69.toInt()),
-    Preview(0xff1b6ce5.toInt()),
+    Trail(0xff007a69.toInt()),
+    Playback(0xff1b6ce5.toInt()),
 }
 
 @Composable
 internal fun AmapTrailView(
     apiKey: String,
     groups: List<PhotoPlaceGroup>,
-    session: TrailRouteSession,
+    segments: List<PhotoSegment>,
     onGroupClick: (PhotoPlaceGroup) -> Unit,
-    onSegmentClick: (PhotoSegment) -> Unit,
     onLoadState: (MapLoadState) -> Unit,
     modifier: Modifier = Modifier,
-    previewLines: List<List<RoutePoint>>? = null,
     playbackFrame: TrailPlaybackFrame? = null,
     cameraCommand: MapCameraCommand? = null,
     focusGroupKey: String? = null,
@@ -73,7 +69,6 @@ internal fun AmapTrailView(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val parentComposition = rememberCompositionContext()
     val currentGroupClick by rememberUpdatedState(onGroupClick)
-    val currentSegmentClick by rememberUpdatedState(onSegmentClick)
     val currentLoadState by rememberUpdatedState(onLoadState)
     val overlayState = remember { mutableStateOf(bottomEndOverlay) }
     overlayState.value = bottomEndOverlay
@@ -99,16 +94,14 @@ internal fun AmapTrailView(
             parentComposition = parentComposition,
             overlayState = overlayState,
             onGroup = { currentGroupClick(it) },
-            onSegment = { currentSegmentClick(it) },
             onLoad = { state = it },
         )
     }
-    val segments = session.trail.segments.associateWith { session.geometry(it) }
     AndroidView(
         factory = { view.create() },
         modifier = modifier,
         update = {
-            view.draw(groups, segments, previewLines, dark, markerPalette)
+            view.draw(groups, segments, dark, markerPalette)
             view.updatePlayback(playbackFrame)
         },
     )
@@ -154,7 +147,6 @@ private class AmapTrailController(
     private val parentComposition: CompositionContext,
     private val overlayState: androidx.compose.runtime.State<(@Composable () -> Unit)?>,
     private val onGroup: (PhotoPlaceGroup) -> Unit,
-    private val onSegment: (PhotoSegment) -> Unit,
     private val onLoad: (MapLoadState) -> Unit,
 ) {
     private val density = context.resources.displayMetrics.density
@@ -170,18 +162,15 @@ private class AmapTrailController(
     private var tripOverviewZoom = 11.0
     private var lastClusteredZoom = Double.NaN
     private var groups = emptyList<PhotoPlaceGroup>()
-    private var segments = emptyMap<PhotoSegment, List<List<RoutePoint>>?>()
-    private var previewLines: List<List<RoutePoint>>? = null
+    private var segments = emptyList<PhotoSegment>()
     private var mapCoordinates = emptyMap<Wgs84, LatLng>()
     private val clusterByMarkerId = mutableMapOf<String, MapGroupCluster>()
-    private val polylineIds = mutableMapOf<String, PhotoSegment>()
 
     // Dedicated in-place playback overlays so 60/120fps animation never flickers markers.
     private val playbackCompletedPolylines = mutableListOf<Polyline>()
     private var playbackActivePolyline: Polyline? = null
     private var playbackHeadMarker: Marker? = null
     private var playbackHeadIcon: BitmapDescriptor? = null
-    private var searchedPlaceMarker: Marker? = null
     private var playbackActive = false
     private var playbackCameraState: PlaybackCameraState? = null
     private var lastPlaybackElapsedMs = -1L
@@ -210,9 +199,6 @@ private class AmapTrailController(
                     zoomIntoCluster(cluster)
                 }
                 true
-            }
-            controller.setOnPolylineClickListener { polyline ->
-                polylineIds[polyline.id]?.let(onSegment)
             }
             controller.setOnCameraChangeListener(object : AMap.OnCameraChangeListener {
                 override fun onCameraChange(position: CameraPosition?) = Unit
@@ -271,8 +257,7 @@ private class AmapTrailController(
 
     fun draw(
         newGroups: List<PhotoPlaceGroup>,
-        newSegments: Map<PhotoSegment, List<List<RoutePoint>>?>,
-        newPreviewLines: List<List<RoutePoint>>?,
+        newSegments: List<PhotoSegment>,
         useDarkMap: Boolean,
         newMarkerPalette: MarkerPalette,
     ) {
@@ -285,10 +270,10 @@ private class AmapTrailController(
                 dark = useDarkMap
             }
             markerPalette = newMarkerPalette
-            if (!themeChanged && !paletteChanged && newGroups == groups && newSegments == segments && newPreviewLines == previewLines) return
+            if (!themeChanged && !paletteChanged && newGroups == groups && newSegments == segments) return
             val allPoints = buildSet {
                 newGroups.forEach { add(it.center) }
-                newSegments.keys.forEach {
+                newSegments.forEach {
                     add(it.from)
                     add(it.to)
                 }
@@ -296,13 +281,10 @@ private class AmapTrailController(
             if (allPoints != mapCoordinates.keys) {
                 mapCoordinates = allPoints.associateWith { it.toAmapCoordinate(context) }
             }
-            val previewChanged = newPreviewLines != previewLines && !newPreviewLines.isNullOrEmpty()
             groups = newGroups
             segments = newSegments
-            previewLines = newPreviewLines
             fitInitialCamera()
             redrawOverlays()
-            if (previewChanged) fitPreviewLines(newPreviewLines.orEmpty())
         } catch (_: Exception) {
             onLoad(MapLoadState.Failed)
         } catch (_: LinkageError) {
@@ -339,7 +321,7 @@ private class AmapTrailController(
             if (coords.size >= 2) {
                 val poly = map.addPolyline(
                     PolylineOptions().addAll(coords)
-                        .color(TrailLineStyle.Preview.argb)
+                        .color(TrailLineStyle.Playback.argb)
                         .width(7.5f * density)
                         .zIndex(4f)
                         .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
@@ -357,7 +339,7 @@ private class AmapTrailController(
             } else {
                 playbackActivePolyline = map.addPolyline(
                     PolylineOptions().addAll(activeCoords)
-                        .color(TrailLineStyle.Preview.argb)
+                        .color(TrailLineStyle.Playback.argb)
                         .width(8f * density)
                         .zIndex(5f)
                         .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
@@ -489,7 +471,7 @@ private class AmapTrailController(
         canvas.drawCircle(cx, cy, cx, paint)
         paint.color = 0xFFFFFFFF.toInt()
         canvas.drawCircle(cx, cy, cx * 0.62f, paint)
-        paint.color = TrailLineStyle.Preview.argb
+        paint.color = TrailLineStyle.Playback.argb
         canvas.drawCircle(cx, cy, cx * 0.42f, paint)
         return BitmapDescriptorFactory.fromBitmap(bitmap)
     }
@@ -500,17 +482,6 @@ private class AmapTrailController(
             MapCameraAction.ZoomIn -> map.animateCamera(CameraUpdateFactory.zoomIn())
             MapCameraAction.ZoomOut -> map.animateCamera(CameraUpdateFactory.zoomOut())
             MapCameraAction.FitAll -> fitAllGroupsAnimated()
-            is MapCameraAction.FocusGcj02 -> {
-                val target = LatLng(action.latitude, action.longitude)
-                searchedPlaceMarker?.remove()
-                searchedPlaceMarker = map.addMarker(
-                    MarkerOptions()
-                        .position(target)
-                        .title(action.label)
-                        .zIndex(7f),
-                )?.also { it.showInfoWindow() }
-                map.animateCamera(CameraUpdateFactory.newLatLngZoom(target, 16f))
-            }
         }
     }
 
@@ -524,15 +495,6 @@ private class AmapTrailController(
         }
         val bounds = LatLngBounds.builder()
         points.forEach(bounds::include)
-        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), (64 * density).toInt()))
-    }
-
-    private fun fitPreviewLines(lines: List<List<RoutePoint>>) {
-        val map = map ?: return
-        val pts = lines.flatten().map { LatLng(it.latitude, it.longitude) }
-        if (pts.size < 2) return
-        val bounds = LatLngBounds.builder()
-        pts.forEach(bounds::include)
         map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), (64 * density).toInt()))
     }
 
@@ -561,62 +523,28 @@ private class AmapTrailController(
         val map = map ?: return
         val activePalette = markerPalette ?: return
         clearPlaybackOverlays()
-        searchedPlaceMarker = null
         map.clear()
         clusterByMarkerId.clear()
-        polylineIds.clear()
 
-        val plannedSet = segments.entries.filter { it.value != null }.mapTo(HashSet()) { it.key }
-        val visibleSegments = filterMapDisplaySegments(segments.keys.toList(), groups, plannedSet)
-        for (segment in visibleSegments) {
-            val geometry = segments[segment]
-            val style = when {
-                geometry != null -> TrailLineStyle.Reference
-                segment.isNearby -> TrailLineStyle.Nearby
-                else -> TrailLineStyle.Distant
-            }
-            val lines = if (geometry != null) {
-                geometry.map { segmentLine -> segmentLine.map { LatLng(it.latitude, it.longitude) } }
-            } else {
-                val start = mapCoordinates[segment.from]
-                val end = mapCoordinates[segment.to]
-                if (start != null && end != null) {
-                    listOf(
-                        buildCurvedArc(
-                            RoutePoint(start.latitude, start.longitude),
-                            RoutePoint(end.latitude, end.longitude),
-                            steps = 20,
-                            curvature = 0.14,
-                        ).map { LatLng(it.latitude, it.longitude) },
-                    )
-                } else {
-                    emptyList()
-                }
-            }
-            for (line in lines) {
-                if (line.size < 2) continue
-                val options = PolylineOptions().addAll(line).color(style.argb)
-                    .width(if (geometry != null) 6.5f * density else 5f * density)
-                    .zIndex(if (geometry != null) 2f else 1f)
+        for (segment in segments) {
+            val start = mapCoordinates[segment.from] ?: continue
+            val end = mapCoordinates[segment.to] ?: continue
+            val arc = buildCurvedArc(
+                RoutePoint(start.latitude, start.longitude),
+                RoutePoint(end.latitude, end.longitude),
+                steps = 20,
+                curvature = 0.14,
+            ).map { LatLng(it.latitude, it.longitude) }
+            if (arc.size < 2) continue
+            map.addPolyline(
+                PolylineOptions().addAll(arc)
+                    .color(TrailLineStyle.Trail.argb)
+                    .width(5f * density)
+                    .zIndex(1f)
                     .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
                     .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                    .setDottedLine(style != TrailLineStyle.Reference)
-                    .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
-                map.addPolyline(options)?.let { polylineIds[it.id] = segment }
-            }
-        }
-
-        // Draw highlighted route/transit query preview lines on top when active.
-        for (line in previewLines.orEmpty()) {
-            if (line.size < 2) continue
-            val coords = line.map { LatLng(it.latitude, it.longitude) }
-            map.addPolyline(
-                PolylineOptions().addAll(coords)
-                    .color(TrailLineStyle.Preview.argb)
-                    .width(8f * density)
-                    .zIndex(3f)
-                    .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                    .lineCapType(PolylineOptions.LineCapType.LineCapRound),
+                    .setDottedLine(true)
+                    .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE),
             )
         }
 
