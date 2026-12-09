@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <strong>Android 10 (API 29)+</strong> · <strong>Kotlin 2.3</strong> · <strong>Jetpack Compose Material 3</strong> · <strong>Room</strong> · <strong>GPL-3.0</strong>
+  <strong>Android 10 (API 29)+</strong> · <strong>Kotlin 2.3</strong> · <strong>Jetpack Compose Material 3</strong> · <strong>Room</strong> · <strong>MIT</strong>
 </p>
 
 ---
@@ -99,15 +99,10 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 
 ## 开源许可证
 
-本项目基于 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源。
+本项目基于 [MIT License](LICENSE) 开源。
 
 ```text
-Copyright (C) 2026 LingYuWings
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
+Copyright (c) 2026 LingYuWings
 ```
 
 
