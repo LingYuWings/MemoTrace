@@ -107,7 +107,7 @@ internal fun TrailMapScreen(
     }
 
     val hasLocations = groups.isNotEmpty()
-    val useAmap = hasLocations && onlineMapEnabled && mapProvider == MapProvider.Amap && apiKey.isNotBlank() && online
+    val useAmap = AMAP_SDK_INCLUDED && hasLocations && onlineMapEnabled && mapProvider == MapProvider.Amap && apiKey.isNotBlank() && online
     val useGoogle = hasLocations && onlineMapEnabled && mapProvider == MapProvider.Google && apiKey.isNotBlank() && online
 
     val googleTileState by produceState<GoogleTileSessionState>(
@@ -154,11 +154,9 @@ internal fun TrailMapScreen(
         }
         displaySegments.mapNotNull { seg ->
             val pts = if (useAmap) {
-                val fromAmap = seg.from.toAmapCoordinate(context)
-                val toAmap = seg.to.toAmapCoordinate(context)
                 buildCurvedArc(
-                    RoutePoint(fromAmap.latitude, fromAmap.longitude),
-                    RoutePoint(toAmap.latitude, toAmap.longitude),
+                    seg.from.toAmapRoutePoint(context),
+                    seg.to.toAmapRoutePoint(context),
                     steps = 36,
                     curvature = 0.14,
                 )
@@ -236,6 +234,7 @@ internal fun TrailMapScreen(
                     mapProvider == MapProvider.Google -> null
                     mapProvider == MapProvider.Esri -> R.string.osm_banner_esri
                     mapProvider == MapProvider.OpenStreetMap -> R.string.osm_banner_osm
+                    !AMAP_SDK_INCLUDED -> R.string.osm_banner_esri
                     else -> R.string.osm_banner_no_key
                 }
                 if (bannerText != null) {

@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.map.AMAP_SDK_INCLUDED
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.map.maskMapApiKey
@@ -116,6 +117,8 @@ internal fun SettingsContent(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val version = remember(context) { appVersion(context) }
+    val availableMapProviders = remember { MapProvider.entries.filter { AMAP_SDK_INCLUDED || it != MapProvider.Amap } }
+    val effectiveMapProvider = if (!AMAP_SDK_INCLUDED && mapProvider == MapProvider.Amap) MapProvider.Esri else mapProvider
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -149,7 +152,7 @@ internal fun SettingsContent(
                             role = Role.Switch,
                             onValueChange = { enable ->
                                 if (enable) {
-                                    disclosureTarget = mapProvider.name
+                                    disclosureTarget = effectiveMapProvider.name
                                 } else {
                                     onOnlineMapEnabledChange(false)
                                 }
@@ -184,13 +187,13 @@ internal fun SettingsContent(
                     style = MaterialTheme.typography.labelLarge,
                 )
                 Column(modifier = Modifier.selectableGroup()) {
-                    MapProvider.entries.forEachIndexed { index, provider ->
+                    availableMapProviders.forEachIndexed { index, provider ->
                         if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                         MapProviderOption(
                             provider = provider,
-                            selected = provider == mapProvider,
+                            selected = provider == effectiveMapProvider,
                             onSelect = {
-                                if (provider == mapProvider) return@MapProviderOption
+                                if (provider == effectiveMapProvider) return@MapProviderOption
                                 if (onlineMapEnabled && provider.requiresApiKey) {
                                     disclosureTarget = provider.name
                                 } else {
@@ -202,8 +205,8 @@ internal fun SettingsContent(
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 ApiKeyEntryRow(
-                    mapProvider = mapProvider,
-                    apiKey = userApiKeys.forProvider(mapProvider),
+                    mapProvider = effectiveMapProvider,
+                    apiKey = userApiKeys.forProvider(effectiveMapProvider),
                     onClick = onOpenApiKeySettings,
                 )
             }
