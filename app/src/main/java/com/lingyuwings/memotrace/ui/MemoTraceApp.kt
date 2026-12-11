@@ -170,8 +170,8 @@ fun MemoTraceApp(
                 onOpenSettings = openSettings,
                 onAddPhotos = { addPhotos(id) },
                 onOpenFiles = { openPhotoFiles(id) },
-                onSaveLocation = { photo, location ->
-                    model.setPhotoLocation(id, photo.id, location.latitude, location.longitude)
+                onSaveLocations = { photoIds, location ->
+                    model.setPhotoLocations(id, photoIds, location.latitude, location.longitude)
                 },
                 onClearLocations = { photoIds ->
                     model.clearPhotoLocations(id, photoIds)

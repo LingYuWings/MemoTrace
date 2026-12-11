@@ -37,3 +37,28 @@ internal fun AmapTrailView(
         onFocusConsumed = onFocusConsumed,
     )
 }
+
+@Composable
+internal fun AmapLocationPickerView(
+    apiKey: String,
+    targetWgs84: Wgs84,
+    moveNonce: Int,
+    initialZoom: Double,
+    groups: List<PhotoPlaceGroup>,
+    onCenterChanged: (Wgs84) -> Unit,
+    onSelectGroupReference: (PhotoPlaceGroup) -> Unit,
+    onLoadFailed: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OsmLocationPickerView(
+        targetWgs84 = targetWgs84,
+        moveNonce = moveNonce,
+        initialZoom = initialZoom,
+        groups = groups,
+        onlineTilesEnabled = true,
+        onCenterChanged = onCenterChanged,
+        onSelectGroupReference = onSelectGroupReference,
+        modifier = modifier,
+        tileSource = FreeMapTileSource.Esri,
+    )
+}

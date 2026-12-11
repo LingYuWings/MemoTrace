@@ -37,11 +37,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -85,10 +85,12 @@ private enum class PhotoFilter { All, Located, Unlocated }
 internal fun PhotoTimeline(
     photos: List<TripPhoto>,
     onEditLocation: (TripPhoto) -> Unit,
+    onBatchEditLocation: ((List<Long>) -> Unit)? = null,
     onClearLocations: (suspend (List<Long>) -> Unit)? = null,
     onDeletePhotos: (suspend (List<Long>) -> Unit)? = null,
     onShowMessage: (String) -> Unit = {},
     showFilterBar: Boolean = true,
+    selectionResetNonce: Int = 0,
 ) {
     if (photos.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -110,6 +112,13 @@ internal fun PhotoTimeline(
     var pendingClearIds by remember { mutableStateOf<List<Long>?>(null) }
     var busy by remember { mutableStateOf(false) }
 
+    LaunchedEffect(selectionResetNonce) {
+        if (selectionResetNonce > 0) {
+            managing = false
+            selectedIds = emptyList()
+        }
+    }
+
     val filter = if (showFilterBar) {
         PhotoFilter.entries.firstOrNull { it.name == filterName } ?: PhotoFilter.All
     } else {
@@ -129,7 +138,7 @@ internal fun PhotoTimeline(
     val visibleIdSet = remember(orderedVisiblePhotos) { orderedVisiblePhotos.mapTo(HashSet()) { it.id } }
     val activeSelection = remember(selectedIds, visibleIdSet) { selectedIds.filter { it in visibleIdSet } }
     val selectedSet = remember(activeSelection) { activeSelection.toHashSet() }
-    val canManage = onDeletePhotos != null || onClearLocations != null
+    val canManage = onBatchEditLocation != null || onDeletePhotos != null || onClearLocations != null
 
     Column(Modifier.fillMaxSize()) {
         if (managing && canManage) {
@@ -170,6 +179,17 @@ internal fun PhotoTimeline(
                         },
                     ) {
                         Text(stringResource(if (allSelected) R.string.photo_deselect_all else R.string.photo_select_all))
+                    }
+                    if (onBatchEditLocation != null) {
+                        IconButton(
+                            enabled = !busy && activeSelection.isNotEmpty(),
+                            onClick = { onBatchEditLocation(activeSelection) },
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_location),
+                                contentDescription = stringResource(R.string.photo_batch_set_location),
+                            )
+                        }
                     }
                     if (onClearLocations != null) {
                         IconButton(
@@ -684,81 +704,4 @@ internal fun PhotoImportStatus(state: PhotoImportState?) {
         )
         null -> Unit
     }
-}
-
-@Composable
-internal fun PhotoLocationDialog(
-    photo: TripPhoto,
-    onDismiss: () -> Unit,
-    onSave: suspend (PhotoLocation) -> Unit,
-    onClearLocation: (suspend () -> Unit)? = null,
-) {
-    var latitude by rememberSaveable(photo.id) { mutableStateOf(photo.latitude?.toString().orEmpty()) }
-    var longitude by rememberSaveable(photo.id) { mutableStateOf(photo.longitude?.toString().orEmpty()) }
-    var saving by remember(photo.id) { mutableStateOf(false) }
-    var failed by rememberSaveable(photo.id) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val location = parsePhotoLocation(latitude, longitude)
-
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(stringResource(R.string.photo_edit_location)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.photo_wgs84))
-                OutlinedTextField(latitude, { latitude = it }, label = { Text(stringResource(R.string.photo_latitude)) }, singleLine = true, enabled = !saving)
-                OutlinedTextField(longitude, { longitude = it }, label = { Text(stringResource(R.string.photo_longitude)) }, singleLine = true, enabled = !saving)
-                if (onClearLocation != null && photo.latitude != null && photo.longitude != null) {
-                    TextButton(
-                        enabled = !saving,
-                        onClick = {
-                            saving = true
-                            failed = false
-                            scope.launch {
-                                try {
-                                    onClearLocation()
-                                    onDismiss()
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    failed = true
-                                } finally {
-                                    saving = false
-                                }
-                            }
-                        },
-                    ) {
-                        Text(stringResource(R.string.photo_clear_location))
-                    }
-                }
-                if (failed) Text(stringResource(R.string.photo_location_save_failed), color = MaterialTheme.colorScheme.error)
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = !saving && location != null,
-                onClick = {
-                    if (!saving && location != null) {
-                        saving = true
-                        failed = false
-                        scope.launch {
-                            try {
-                                onSave(location)
-                                onDismiss()
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                failed = true
-                            } finally {
-                                saving = false
-                            }
-                        }
-                    }
-                },
-            ) { Text(stringResource(R.string.save)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !saving) { Text(stringResource(R.string.cancel)) }
-        },
-    )
 }

@@ -79,17 +79,17 @@ private const val OSM_MIN_ZOOM = 2.0
 private const val OSM_MAX_ZOOM = 18.0
 private const val OSM_USER_AGENT = "MemoTrace/0.2.1 (Android; local travel journal)"
 
-private data class TileKey(
+internal data class TileKey(
     val sourceId: String,
     val z: Int,
     val x: Int,
     val y: Int,
 )
 
-private val osmTileMemoryCache = object : LruCache<TileKey, Bitmap>(32 * 1024 * 1024) {
+internal val osmTileMemoryCache = object : LruCache<TileKey, Bitmap>(32 * 1024 * 1024) {
     override fun sizeOf(key: TileKey, value: Bitmap): Int = value.allocationByteCount
 }
-private val osmInFlightTiles = ConcurrentHashMap.newKeySet<TileKey>()
+internal val osmInFlightTiles = ConcurrentHashMap.newKeySet<TileKey>()
 private val osmDownloadSemaphore = Semaphore(4)
 
 /**
@@ -680,7 +680,7 @@ internal fun MapControlButton(text: String, description: String, onClick: () -> 
     }
 }
 
-private suspend fun loadOrFetchOsmTile(context: Context, key: TileKey, urlString: String): Bitmap? =
+internal suspend fun loadOrFetchOsmTile(context: Context, key: TileKey, urlString: String): Bitmap? =
     withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "map-tiles/${key.sourceId}/${key.z}/${key.x}")
         val file = File(dir, "${key.y}.tile")

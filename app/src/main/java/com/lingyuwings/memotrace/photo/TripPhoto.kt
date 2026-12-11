@@ -129,8 +129,15 @@ abstract class TripPhotoDao {
     )
 
     suspend fun setPhotoLocation(tripId: Long, photoId: Long, latitude: Double, longitude: Double) {
+        setPhotoLocations(tripId, listOf(photoId), latitude, longitude)
+    }
+
+    suspend fun setPhotoLocations(tripId: Long, photoIds: List<Long>, latitude: Double, longitude: Double) {
         require(latitude in -90.0..90.0 && longitude in -180.0..180.0)
-        updateManualLocation(tripId, photoId, latitude, longitude)
+        if (photoIds.isEmpty()) return
+        for (chunk in photoIds.distinct().chunked(500)) {
+            updateManualLocations(tripId, chunk, latitude, longitude)
+        }
     }
 
     @Query("SELECT thumbnailFileName FROM trip_photos WHERE tripId = :tripId AND id IN (:photoIds)")
@@ -156,12 +163,12 @@ abstract class TripPhotoDao {
         """
         UPDATE trip_photos
         SET manualLatitude = :latitude, manualLongitude = :longitude
-        WHERE tripId = :tripId AND id = :photoId
+        WHERE tripId = :tripId AND id IN (:photoIds)
         """,
     )
-    protected abstract suspend fun updateManualLocation(
+    protected abstract suspend fun updateManualLocations(
         tripId: Long,
-        photoId: Long,
+        photoIds: List<Long>,
         latitude: Double,
         longitude: Double,
     )

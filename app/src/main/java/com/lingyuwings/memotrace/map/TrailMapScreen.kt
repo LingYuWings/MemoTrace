@@ -376,7 +376,7 @@ internal fun TrailMapScreen(
 }
 
 @Composable
-private fun rememberNetworkAvailable(): Boolean {
+internal fun rememberNetworkAvailable(): Boolean {
     val context = LocalContext.current.applicationContext
     var online by remember(context) { mutableStateOf(isNetworkCurrentlyAvailable(context)) }
     DisposableEffect(context) {
