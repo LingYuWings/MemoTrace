@@ -5,7 +5,7 @@
 <h1 align="center">MemoTrace · 迹忆</h1>
 
 <p align="center">
-  安卓优先的本地旅行足迹日志应用 —— 读取照片原始时间与 GPS，按天回看行程，按地点聚合分组，在地图上连成专属足迹。
+  零账号、纯本地离线优先的安卓旅行足迹日志应用 —— 读取照片原始时间与 GPS，按天回看行程，按地点聚合分组，在地图上绘制曲线足迹并播放行程动画。
 </p>
 
 <p align="center">
@@ -16,41 +16,40 @@
 
 ## 核心特性
 
-- **原图 EXIF 完整读取**
-  - 内置应用内相册选择器，申请相册读取权限与 `ACCESS_MEDIA_LOCATION`，通过 `MediaStore.setRequireOriginal()` 读取未脱敏原图的拍摄时间、时区偏移与 WGS84 GPS 坐标。
-  - 支持 JPEG、HEIC、PNG，每趟旅行上限 200 张；应用私有目录仅保存最长边 512px 的缩略图副本，原图留在相册原位置。
+- **原图 EXIF 完整读取与高速导入**
+  - 内置应用内相册选择器（支持切换相册、按天分组全选与长按滑动连续多选），申请相册读取权限与 `ACCESS_MEDIA_LOCATION`，通过 `MediaStore.setRequireOriginal()` 读取未脱敏原图的拍摄时间、时区偏移与 WGS84 GPS 坐标。
+  - 支持 JPEG、HEIC、PNG，**不设单趟照片数量上限**；采用并发流式读取与分批写入，应用私有目录仅保存最长边 512px 的缩略图副本，原图留在相册原位置。
   - 自动按来源 URI 与流式 SHA-256 去重；无权限或缺失坐标时可退回系统选择器或手动补填 WGS84 经纬度。
 
-- **按天相册时间线**
-  - 按拍摄时间从离当前远到近（行程推进顺序）分天展示多列相册网格，同秒保持导入顺序，无拍摄时间照片归入末尾「时间未知」。
-  - 点击照片弹出 Material 3 底部详情面板，查看完整预览、时间、时区状态与坐标，并可直接补填或编辑地点。
+- **按天相册时间线与照片管理**
+  - 按拍摄时间从早到晚（行程推进顺序）分天展示多列相册网格，同秒保持导入顺序，无拍摄时间照片归入末尾「时间未知」。
+  - 点击照片弹出全屏预览与详细信息面板（拍摄时间、时区状态、设备/参数、原始或手动坐标），支持编辑/清除定位以及批量删除照片记录（不删除系统相册原图）。
 
 - **地点组与自定义命名**
   - 自动将 150 米范围内的照片合并为同一「地点组」，以最早照片为组封面图。
-  - 旅行内提供独立的「地点组」标签页，支持浏览各组照片、自定义或恢复地点名称（Room 本地持久化），并与地图双向跳转。
+  - 旅行内提供独立的「地点组」标签页，支持浏览各组照片、自定义或恢复地点名称（Room 本地持久化），并与地图双向跳转定位。
 
-- **免密钥地图 + 双引擎地图切换**
-  - **无需 API Key 也能看地图**：未填写密钥、处于占位状态或离线时，自动使用免密钥 OpenStreetMap 瓦片底图或离线经纬画布展示照片地点与足迹连线。
-  - **缩略图标记与缩放自动聚类**：地图以组封面缩略图显示地点，缩小时重合的地点组自动合并，点击合并标记自动放大并拆分；点击单个地点组直接跳转至「地点组」详情。
-  - **高德地图与在线路径规划**：在设置中填写自己的高德 Android Key 后，解锁高德 3D 底图及步行、骑行、驾车、公共交通四种「规划参考」路线（强制 HTTPS，支持 V2/V1 自动回退与错误码诊断）。
-  - **Google 地图占位入口**：设置中支持切换「高德地图 / Google 地图（占位）」，隔离供应商路线几何，为后续海外地图与 Routes API 接入做好准备。
+- **多底图切换、曲线足迹与行程动画**
+  - **无需 API Key 也能看全球地图**：内置免密钥 **Esri ArcGIS Online**（国内多数网络可直连）与 **OpenStreetMap** 瓦片底图，断网或关闭在线地图时自动切换为本地离线足迹画布。
+  - **可选高德 3D 底图与 Google 2D 底图**：在设置中填写个人密钥后，可切换至高德 3D 矢量底图或 Google Maps 2D 街道底图（Map Tiles API）。
+  - **缩略图标记与缩放自动聚类**：地图以组封面缩略图显示地点，缩小时重合的地点组自动合并，点击合并标记自动放大拆分；点击单个地点组跳转至该组详情。
+  - **曲线足迹与行程动画回放**：按时间顺序以平滑贝塞尔曲线连接跨地点组足迹；支持距离比例节奏的行程动画播放（播放/暂停/重播、`1x`/`2x` 倍速、站点进度条、高光移动头与平滑阻尼镜头跟随）。
+  - *注：因中国大陆境内目前暂无免代理直连、免绑卡且稳定覆盖全球的免费路径规划服务，在线路径规划功能已暂时移除，当前聚焦于地图显示、曲线足迹与行程动画。*
 
 - **本地优先与隐私保护**
-  - 所有旅行、照片元数据、缩略图、地点组名称与用户填写的 API Key 均仅保存在设备私有存储，排除系统云备份与设备迁移。
-  - 构建产物不打包任何开发者 API Key；仅在用户主动同意并开启「在线地图」后才发起地图服务请求。
+  - 无需账号、无后台定位；所有旅行、照片元数据、缩略图、地点组名称与用户填写的 API Key 均仅保存在设备私有存储，排除系统云备份与设备迁移。
+  - 构建产物不打包任何开发者 API Key；仅在用户主动同意并开启「在线地图」后才发起地图底图请求。
 
 ---
 
-## 应用内配置地图密钥（API Key）
+## 应用内配置地图密钥（可选）
 
 安装包不包含任何内置地图密钥，所有密钥均由用户在应用内自行填写并仅保存在本机：
 
-1. 打开应用右上角 **设置** → 进入 **「地图密钥与配置教程」** 子页面。
-2. 直接点击复制页面中自动读取的 **包名（`com.lingyuwings.memotrace`）** 与 **当前安装包签名指纹（SHA-1）**。
-3. 前往 [高德开放平台控制台](https://console.amap.com/) 完成个人实名认证，创建应用并添加 **Android 平台** Key，填入复制的包名与 SHA-1。
-4. 将生成的 32 位 Key 粘贴到页面中的「高德地图密钥」输入框并保存，返回设置开启 **「在线地图」** 即可使用高德底图与路径规划。
-
-> 不填写任何密钥也可正常导入照片、浏览分天相册与地点组，并在免密钥 OpenStreetMap 地图或离线足迹画布上查看照片地点。
+1. **免密钥直接使用**：打开 **设置 → 在线地图**，选择 **Esri ArcGIS Online（免密钥）** 或 **OpenStreetMap（免密钥）**，即可直接查看全球底图、曲线足迹与行程动画。
+2. **可选配置高德 / Google 底图密钥**：
+   - 在 **设置 → 地图密钥配置教程** 中可直接一键复制本机 **包名（`com.lingyuwings.memotrace`）** 与 **签名指纹（SHA-1）**。
+   - 前往 [高德开放平台控制台](https://console.amap.com/) 创建 Android 平台 Key，或前往 Google Cloud Console 启用 **Map Tiles API** 并创建 API Key，粘贴保存后切换对应底图即可。
 
 ---
 
@@ -60,16 +59,22 @@
 | --- | --- |
 | 语言与构建 | Kotlin 2.3 · AGP 8.13.2 · Gradle 8.13 · JDK 17 字节码（`minSdk = 29`，`compileSdk / targetSdk = 35`） |
 | 界面与导航 | Jetpack Compose Material 3 1.4 · Navigation Compose · Material 3 标准动效 · 深浅色与动态取色 |
-| 数据持久化 | Room 2.7（KSP，schema 导出位于 `app/schemas/`）· SharedPreferences（排除云备份） |
-| 媒体与地图 | AndroidX ExifInterface · 高德 3D 地图 + 定位 + 搜索 SDK · 自研轻量 Compose OpenStreetMap 瓦片视图 |
+| 数据持久化 | Room 2.7（KSP，schema 导出位于 `app/schemas/`，当前 v4）· SharedPreferences（排除云备份） |
+| 媒体与地图 | AndroidX ExifInterface · 高德 3D 地图 SDK（可选，支持 `-PenableAmap=false` 纯开源构建）· 自研 Compose 瓦片地图视图（Esri / OSM / Google 2D Tiles） |
 
 ```text
-app/src/main/java/com/lingyuwings/memotrace/
-├── MainActivity.kt              # 入口，持久化主题、地图服务商与用户 API Key
-├── ui/                          # 导航、旅行列表、旅行详情、分天相册、地点组、应用内相册、设置与密钥教程页
-├── photo/                       # 原图 URI 解析、权限检查、媒体库查询、流式导入、EXIF 时间与 512px 缩略图存储
-├── trip/                        # Room 数据库（v3）、迁移、Trip / PlaceGroupLabel 实体与仓库
-└── map/                         # 坐标与足迹路段派生、地点分组与缩放聚类、OSM 免密钥地图、高德地图与算路、Google 占位
+app/src/
+├── main/java/com/lingyuwings/memotrace/
+│   ├── MainActivity.kt              # 入口，持久化主题、地图底图服务商与用户 API Key
+│   ├── ui/                          # 导航、旅行列表、旅行详情、分天相册、照片预览、地点组、应用内相册、设置与密钥教程页
+│   ├── photo/                       # 原图 URI 解析、权限检查、媒体库查询、并发流式导入、EXIF 时间/参数读取与 512px 缩略图存储
+│   ├── trip/                        # Room 数据库（v4）、迁移、Trip / PlaceGroupLabel / CachedRoute 实体与仓库
+│   └── map/                         # 坐标与足迹派生、地点分组与缩放聚类、曲线平滑、行程动画引擎、Esri/OSM/Google 2D 瓦片视图
+├── amap/java/com/lingyuwings/memotrace/map/
+│   ├── AmapConfig.kt                # 高德隐私初始化、HTTPS 配置与 WGS84 → GCJ-02 转换（默认启用）
+│   └── AmapTrailView.kt             # 高德 3D 底图、标记聚类、曲线足迹与行程动画渲染
+└── foss/java/com/lingyuwings/memotrace/map/
+    └── AmapStub.kt                  # `-PenableAmap=false` 纯开源构建桩实现（零闭源 SDK 依赖）
 ```
 
 ---
@@ -82,10 +87,16 @@ app/src/main/java/com/lingyuwings/memotrace/
 sdk.dir=C\:/Path/To/android-sdk
 ```
 
-执行单元测试、Lint 检查并构建 Debug APK：
+执行单元测试、Lint 检查并构建标准 Debug APK（含高德 3D 底图，已自动剔除未用定位 `.so`）：
 
 ```powershell
 .\gradlew.bat --no-daemon --console=plain :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
+
+如需构建不含高德闭源 SDK 的**轻量纯开源（FOSS）APK**（仅保留 Esri / OSM / Google 2D 瓦片与离线画布，体积减少约 70 MB）：
+
+```powershell
+.\gradlew.bat --no-daemon --console=plain -PenableAmap=false :app:clean :app:testDebugUnitTest :app:assembleDebug
 ```
 
 使用 ADB 覆盖安装到已连接的 Android 10+ 测试设备：
@@ -104,5 +115,3 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```text
 Copyright (c) 2026 LingYuWings
 ```
-
-

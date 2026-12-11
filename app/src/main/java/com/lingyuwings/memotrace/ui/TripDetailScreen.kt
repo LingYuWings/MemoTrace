@@ -27,6 +27,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,15 +66,17 @@ internal fun TripDetailScreen(
     onOpenSettings: () -> Unit,
     onAddPhotos: () -> Unit,
     onOpenFiles: () -> Unit,
-    onSaveLocation: suspend (TripPhoto, PhotoLocation) -> Unit,
+    onSaveLocations: suspend (List<Long>, PhotoLocation) -> Unit,
     onClearLocations: suspend (List<Long>) -> Unit,
     onDeletePhotos: suspend (List<Long>) -> Unit,
     onRenameGroup: suspend (PhotoPlaceGroup, String) -> Unit,
     onBack: () -> Unit,
 ) {
     val trip = trips?.firstOrNull { it.id == tripId }
+    val context = LocalContext.current
     var page by rememberSaveable(tripId) { mutableStateOf(TripPage.Timeline) }
-    var editingPhotoId by rememberSaveable(tripId) { mutableStateOf<Long?>(null) }
+    var editingLocationPhotoIds by rememberSaveable(tripId) { mutableStateOf(emptyList<Long>()) }
+    var selectionResetNonce by remember(tripId) { mutableIntStateOf(0) }
     var selectedGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
     var mapFocusGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
     val placeGroups = remember(photos, groupLabels) { buildPhotoPlaceGroups(photos, groupLabels) }
@@ -200,10 +204,12 @@ internal fun TripDetailScreen(
                         when (current) {
                             TripPage.Timeline -> PhotoTimeline(
                                 photos = photos,
-                                onEditLocation = { editingPhotoId = it.id },
+                                onEditLocation = { editingLocationPhotoIds = listOf(it.id) },
+                                onBatchEditLocation = { editingLocationPhotoIds = it },
                                 onClearLocations = onClearLocations,
                                 onDeletePhotos = onDeletePhotos,
                                 onShowMessage = ::showMessage,
+                                selectionResetNonce = selectionResetNonce,
                             )
                             TripPage.Groups -> PlaceGroupsScreen(
                                 groups = placeGroups,
@@ -215,11 +221,13 @@ internal fun TripDetailScreen(
                                     mapFocusGroupKey = group.key
                                     page = TripPage.Map
                                 },
-                                onEditLocation = { editingPhotoId = it.id },
+                                onEditLocation = { editingLocationPhotoIds = listOf(it.id) },
+                                onBatchEditLocation = { editingLocationPhotoIds = it },
                                 onClearLocations = onClearLocations,
                                 onDeletePhotos = onDeletePhotos,
                                 onOpenTimeline = { page = TripPage.Timeline },
                                 onShowMessage = ::showMessage,
+                                selectionResetNonce = selectionResetNonce,
                                 modifier = Modifier.fillMaxSize(),
                             )
                             TripPage.Map -> TrailMapScreen(
@@ -236,7 +244,7 @@ internal fun TripDetailScreen(
                                     selectedGroupKey = group.key
                                     page = TripPage.Groups
                                 },
-                                onEditPhoto = { editingPhotoId = it.id },
+                                onEditPhoto = { editingLocationPhotoIds = listOf(it.id) },
                                 onOpenTimeline = { page = TripPage.Timeline },
                                 onShowMessage = ::showMessage,
                             )
@@ -247,13 +255,40 @@ internal fun TripDetailScreen(
         }
     }
 
-    val editingPhoto = photos.firstOrNull { it.id == editingPhotoId }
-    if (editingPhoto != null) {
-        PhotoLocationDialog(
-            photo = editingPhoto,
-            onDismiss = { editingPhotoId = null },
-            onSave = { onSaveLocation(editingPhoto, it) },
-            onClearLocation = { onClearLocations(listOf(editingPhoto.id)) },
+    val editingTargets = remember(photos, editingLocationPhotoIds) {
+        if (editingLocationPhotoIds.isEmpty()) {
+            emptyList()
+        } else {
+            val idSet = editingLocationPhotoIds.toHashSet()
+            photos.filter { it.id in idSet }
+        }
+    }
+    if (editingTargets.isNotEmpty()) {
+        PhotoLocationPickerDialog(
+            targets = editingTargets,
+            allPhotos = photos,
+            groups = placeGroups,
+            onlineMapEnabled = onlineMapEnabled,
+            mapProvider = mapProvider,
+            apiKey = mapApiKey,
+            onDismiss = { editingLocationPhotoIds = emptyList() },
+            onSave = { location ->
+                val targetIds = editingTargets.map { it.id }
+                onSaveLocations(targetIds, location)
+                selectionResetNonce++
+                showMessage(
+                    if (targetIds.size == 1) {
+                        context.getString(R.string.photo_location_saved_single)
+                    } else {
+                        context.getString(R.string.photo_location_saved_multiple, targetIds.size)
+                    },
+                )
+            },
+            onClearLocations = {
+                val targetIds = editingTargets.map { it.id }
+                onClearLocations(targetIds)
+                selectionResetNonce++
+            },
         )
     }
 }

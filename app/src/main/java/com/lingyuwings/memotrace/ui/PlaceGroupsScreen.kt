@@ -53,11 +53,13 @@ internal fun PlaceGroupsScreen(
     onRenameGroup: suspend (PhotoPlaceGroup, String) -> Unit,
     onLocateOnMap: (PhotoPlaceGroup) -> Unit,
     onEditLocation: (TripPhoto) -> Unit,
+    onBatchEditLocation: ((List<Long>) -> Unit)? = null,
     onClearLocations: suspend (List<Long>) -> Unit,
     onDeletePhotos: suspend (List<Long>) -> Unit,
     onOpenTimeline: () -> Unit,
     modifier: Modifier = Modifier,
     onShowMessage: (String) -> Unit = {},
+    selectionResetNonce: Int = 0,
 ) {
     val context = LocalContext.current
     var renamingKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -96,9 +98,11 @@ internal fun PlaceGroupsScreen(
             onLocateOnMap = { onLocateOnMap(selectedGroup) },
             onClearGroupLocations = { clearingGroupKey = selectedGroup.key },
             onEditLocation = onEditLocation,
+            onBatchEditLocation = onBatchEditLocation,
             onClearLocations = onClearLocations,
             onDeletePhotos = onDeletePhotos,
             onShowMessage = onShowMessage,
+            selectionResetNonce = selectionResetNonce,
             modifier = modifier,
         )
     } else {
@@ -255,9 +259,11 @@ private fun PlaceGroupDetailView(
     onLocateOnMap: () -> Unit,
     onClearGroupLocations: () -> Unit,
     onEditLocation: (TripPhoto) -> Unit,
+    onBatchEditLocation: ((List<Long>) -> Unit)?,
     onClearLocations: suspend (List<Long>) -> Unit,
     onDeletePhotos: suspend (List<Long>) -> Unit,
     onShowMessage: (String) -> Unit,
+    selectionResetNonce: Int,
     modifier: Modifier = Modifier,
 ) {
     val displayName = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
@@ -308,10 +314,12 @@ private fun PlaceGroupDetailView(
         PhotoTimeline(
             photos = group.photos,
             onEditLocation = onEditLocation,
+            onBatchEditLocation = onBatchEditLocation,
             onClearLocations = onClearLocations,
             onDeletePhotos = onDeletePhotos,
             onShowMessage = onShowMessage,
             showFilterBar = false,
+            selectionResetNonce = selectionResetNonce,
         )
     }
 }

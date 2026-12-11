@@ -44,13 +44,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-internal enum class MapLoadState { Loading, Ready, Failed }
-
-internal enum class TrailLineStyle(val argb: Int) {
-    Trail(0xff007a69.toInt()),
-    Playback(0xff1b6ce5.toInt()),
-}
-
 @Composable
 internal fun AmapTrailView(
     apiKey: String,

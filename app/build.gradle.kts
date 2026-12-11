@@ -7,6 +7,9 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Pass `-PenableAmap=false` to build a lightweight pure-FOSS APK without the proprietary AMap SDK.
+val amapEnabled = providers.gradleProperty("enableAmap").map { it.toBoolean() }.getOrElse(true)
+
 android {
     namespace = "com.lingyuwings.memotrace"
     compileSdk = 35
@@ -19,8 +22,32 @@ android {
         versionName = "0.2.1"
     }
 
+    sourceSets {
+        getByName("main") {
+            java.srcDir(if (amapEnabled) "src/amap/java" else "src/foss/java")
+        }
+    }
+
     buildFeatures {
         compose = true
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Strip unused AMap Location native engine; only the 3D map renderer is used.
+            excludes += "**/libapssdk.so"
+        }
     }
 
     compileOptions {
@@ -47,7 +74,9 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.exif)
-    implementation(libs.amap.android)
+    if (amapEnabled) {
+        implementation(libs.amap.android)
+    }
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
 }

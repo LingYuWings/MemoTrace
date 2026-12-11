@@ -119,6 +119,11 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         database.photoDao().setPhotoLocation(tripId, photoId, latitude, longitude)
     }
 
+    suspend fun setPhotoLocations(tripId: Long, photoIds: List<Long>, latitude: Double, longitude: Double) {
+        if (photoIds.isEmpty()) return
+        database.photoDao().setPhotoLocations(tripId, photoIds, latitude, longitude)
+    }
+
     suspend fun clearPhotoLocations(tripId: Long, photoIds: List<Long>) {
         if (photoIds.isEmpty()) return
         database.photoDao().clearLocationsByIds(tripId, photoIds)

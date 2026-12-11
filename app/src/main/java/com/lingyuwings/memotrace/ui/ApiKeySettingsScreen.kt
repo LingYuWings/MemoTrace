@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.map.AMAP_SDK_INCLUDED
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.map.maskMapApiKey
@@ -128,14 +129,16 @@ fun ApiKeySettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 ApiKeySection(title = stringResource(R.string.settings_api_key_inputs_section)) {
-                    ApiKeyInputBlock(
-                        keyId = MapProvider.Amap.name,
-                        title = stringResource(R.string.settings_map_key_title_amap),
-                        hint = stringResource(R.string.settings_map_key_dialog_hint_amap),
-                        savedKey = userApiKeys.amap,
-                        onSave = { saveKey(MapProvider.Amap, it) },
-                    )
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    if (AMAP_SDK_INCLUDED) {
+                        ApiKeyInputBlock(
+                            keyId = MapProvider.Amap.name,
+                            title = stringResource(R.string.settings_map_key_title_amap),
+                            hint = stringResource(R.string.settings_map_key_dialog_hint_amap),
+                            savedKey = userApiKeys.amap,
+                            onSave = { saveKey(MapProvider.Amap, it) },
+                        )
+                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    }
                     ApiKeyInputBlock(
                         keyId = MapProvider.Google.name,
                         title = stringResource(R.string.settings_map_key_title_google),
@@ -145,44 +148,46 @@ fun ApiKeySettingsScreen(
                     )
                 }
 
-                ApiKeySection(title = stringResource(R.string.settings_api_key_app_info_section)) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_api_key_app_info_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        CopyableInfoRow(
-                            label = stringResource(R.string.settings_api_key_package_label),
-                            value = packageName,
-                            onCopy = { copyText(context.getString(R.string.settings_api_key_package_label), packageName) },
-                        )
-                        HorizontalDivider()
-                        CopyableInfoRow(
-                            label = stringResource(R.string.settings_api_key_sha1_label),
-                            value = sha1 ?: stringResource(R.string.settings_api_key_sha1_unavailable),
-                            onCopy = sha1?.let { value ->
-                                { copyText(context.getString(R.string.settings_api_key_sha1_label), value) }
-                            },
+                if (AMAP_SDK_INCLUDED) {
+                    ApiKeySection(title = stringResource(R.string.settings_api_key_app_info_section)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_api_key_app_info_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            CopyableInfoRow(
+                                label = stringResource(R.string.settings_api_key_package_label),
+                                value = packageName,
+                                onCopy = { copyText(context.getString(R.string.settings_api_key_package_label), packageName) },
+                            )
+                            HorizontalDivider()
+                            CopyableInfoRow(
+                                label = stringResource(R.string.settings_api_key_sha1_label),
+                                value = sha1 ?: stringResource(R.string.settings_api_key_sha1_unavailable),
+                                onCopy = sha1?.let { value ->
+                                    { copyText(context.getString(R.string.settings_api_key_sha1_label), value) }
+                                },
+                            )
+                        }
+                    }
+
+                    ApiKeySection(title = stringResource(R.string.settings_api_key_tutorial_section)) {
+                        TutorialStepsCardContent(
+                            steps = listOf(
+                                R.string.settings_api_key_step_1,
+                                R.string.settings_api_key_step_2,
+                                R.string.settings_api_key_step_3,
+                                R.string.settings_api_key_step_4,
+                                R.string.settings_api_key_step_5,
+                            ),
+                            actionLabelRes = R.string.settings_api_key_open_amap_console,
+                            onAction = { uriHandler.openUri("https://console.amap.com/") },
                         )
                     }
-                }
-
-                ApiKeySection(title = stringResource(R.string.settings_api_key_tutorial_section)) {
-                    TutorialStepsCardContent(
-                        steps = listOf(
-                            R.string.settings_api_key_step_1,
-                            R.string.settings_api_key_step_2,
-                            R.string.settings_api_key_step_3,
-                            R.string.settings_api_key_step_4,
-                            R.string.settings_api_key_step_5,
-                        ),
-                        actionLabelRes = R.string.settings_api_key_open_amap_console,
-                        onAction = { uriHandler.openUri("https://console.amap.com/") },
-                    )
                 }
 
                 ApiKeySection(title = stringResource(R.string.settings_api_key_google_tutorial_section)) {

@@ -55,6 +55,16 @@
     <string name="photo_action_failed">操作未完成，请重试</string>
     <string name="photo_location_missing">补填地点</string>
     <string name="photo_edit_location">编辑地点</string>
+    <string name="photo_batch_set_location">批量设置地点</string>
+    <string name="photo_batch_location_title">批量设置地点（%1$d 张）</string>
+    <string name="photo_picker_map_hint">拖动地图将准星对准拍摄地点</string>
+    <string name="photo_picker_reuse_group_heading">或归入已有地点</string>
+    <string name="photo_picker_group_chip">%1$s · %2$d张</string>
+    <string name="photo_picker_selected_wgs84">WGS84：%1$.6f, %2$.6f</string>
+    <string name="photo_picker_manual_input">手动输入</string>
+    <string name="photo_picker_hide_manual">收起输入</string>
+    <string name="photo_location_saved_single">已更新照片地点</string>
+    <string name="photo_location_saved_multiple">已为 %1$d 张照片设置地点</string>
     <string name="photo_latitude">纬度</string>
     <string name="photo_longitude">经度</string>
     <string name="photo_wgs84">请输入 WGS84 经纬度</string>

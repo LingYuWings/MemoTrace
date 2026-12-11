@@ -8,6 +8,10 @@ navigation = "2.8.9"
 lifecycle = "2.8.7"
 room = "2.7.2"
 exif = "1.4.1"
+# AMap discontinued the standalone `com.amap.api:3dmap` artifact at 10.0.600 (2024-03, pre-Android 15 16KB pages).
+# `3dmap-location-search` is AMap's only actively maintained Maven Central 3D Map release and ships 16KB-aligned
+# (0x4000) native libraries for targetSdk 35. Unused `libapssdk.so` is excluded in app/build.gradle.kts, unused
+# search/location bytecode is stripped by R8 in release builds, and `-PenableAmap=false` omits AMap completely.
 amap = "11.3.100_loc11.3.101_sea9.8.1"
 junit = "4.13.2"
 

@@ -5,6 +5,8 @@ import com.amap.api.maps.CoordinateConverter
 import com.amap.api.maps.MapsInitializer
 import com.amap.api.maps.model.LatLng
 
+internal const val AMAP_SDK_INCLUDED: Boolean = true
+
 private var sdkConsentGranted = false
 
 internal fun configureAmap(context: Context, key: String) {
@@ -33,3 +35,8 @@ internal fun Wgs84.toAmapCoordinate(context: Context): LatLng =
         .from(CoordinateConverter.CoordType.GPS)
         .coord(LatLng(latitude, longitude))
         .convert()
+
+internal fun Wgs84.toAmapRoutePoint(context: Context): RoutePoint {
+    val converted = toAmapCoordinate(context)
+    return RoutePoint(converted.latitude, converted.longitude)
+}
