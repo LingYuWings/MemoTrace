@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.lingyuwings.memotrace.photo.PhotoImportResult
 import com.lingyuwings.memotrace.photo.PhotoImporter
 import com.lingyuwings.memotrace.photo.photoThumbnailFile
@@ -76,8 +77,8 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         mutableCreation.value = TripCreation.Idle
     }
 
-    suspend fun renameTrip(tripId: Long, title: String) {
-        repository.renameTrip(tripId, title)
+    suspend fun editTrip(tripId: Long, title: String, note: String) {
+        repository.editTrip(tripId, title, note)
     }
 
     suspend fun deleteTrip(tripId: Long) {
@@ -88,6 +89,17 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
             // Keep original photos in the device gallery intact; only remove private thumbnails.
             for (fileName in thumbnails) {
                 photoThumbnailFile(app, fileName).delete()
+            }
+        }
+    }
+
+    internal suspend fun savePhotoJournal(tripId: Long, photoId: Long, note: String, cover: Boolean) {
+        database.withTransaction {
+            check(database.photoDao().setNote(tripId, photoId, note.trim().ifEmpty { null }) == 1)
+            if (cover) {
+                database.tripDao().setCover(tripId, photoId)
+            } else if (database.tripDao().findById(tripId)?.coverPhotoId == photoId) {
+                database.tripDao().setCover(tripId, null)
             }
         }
     }
@@ -134,8 +146,14 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         withContext(Dispatchers.IO) {
             val dao = database.photoDao()
-            val thumbnails = dao.findThumbnailNames(tripId, photoIds)
-            dao.deleteByIds(tripId, photoIds)
+            val thumbnails = database.withTransaction {
+                if (database.tripDao().findById(tripId)?.coverPhotoId in photoIds) {
+                    database.tripDao().setCover(tripId, null)
+                }
+                photoIds.chunked(500).flatMap { ids ->
+                    dao.findThumbnailNames(tripId, ids).also { dao.deleteByIds(tripId, ids) }
+                }
+            }
             // Keep original photos in the device gallery intact; only remove private thumbnails.
             for (fileName in thumbnails) {
                 photoThumbnailFile(app, fileName).delete()
@@ -143,16 +161,17 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    suspend fun setPlaceGroupName(
+    suspend fun editPlaceGroup(
         tripId: Long,
         groupKey: String,
         rawName: String,
+        note: String,
         latitude: Double,
         longitude: Double,
     ) {
         val cleaned = rawName.trim().take(40)
         val dao = database.placeGroupLabelDao()
-        if (cleaned.isEmpty()) {
+        if (cleaned.isEmpty() && note.isBlank()) {
             dao.deleteByKey(tripId, groupKey)
         } else {
             dao.upsert(
@@ -160,6 +179,7 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
                     tripId = tripId,
                     groupKey = groupKey,
                     name = cleaned,
+                    note = note.trim().ifEmpty { null },
                     anchorLatitude = latitude,
                     anchorLongitude = longitude,
                 ),

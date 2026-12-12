@@ -14,6 +14,8 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sinh
 
+internal data class PlaceStay(val start: String, val end: String, val minutes: Long)
+
 internal const val PLACE_GROUP_RADIUS_METERS = 150.0
 internal const val DEFAULT_TILE_SIZE_PX = 256.0
 internal const val MAX_MERCATOR_LAT = 85.05112878
@@ -34,8 +36,22 @@ internal data class PhotoPlaceGroup(
     val center: Wgs84,
     val photos: List<TripPhoto>,
     val routeAnchor: Wgs84 = center,
+    val note: String? = null,
 ) {
     val coverPhoto: TripPhoto get() = photos.first()
+
+    val stay: PlaceStay?
+        get() {
+            // Group members are chronological. Unknown times do not establish a stay.
+            val first = photos.firstOrNull { it.capturedAtMillis != null && !it.capturedAtText.isNullOrBlank() }
+                ?: return null
+            val last = photos.lastOrNull { it.capturedAtMillis != null && !it.capturedAtText.isNullOrBlank() }
+                ?: return null
+            if (first === last) return null
+            val start = first.capturedAtMillis ?: return null
+            val end = last.capturedAtMillis ?: return null
+            return PlaceStay(first.capturedAtText.orEmpty(), last.capturedAtText.orEmpty(), (end - start) / 60_000)
+        }
 }
 
 /**
@@ -156,6 +172,7 @@ internal fun buildPhotoPlaceGroups(
             center = group.center,
             photos = group.members.toList(),
             routeAnchor = anchor,
+            note = nearbyLabel?.note,
         )
     }
 }

@@ -83,6 +83,7 @@ private enum class PhotoFilter { All, Located, Unlocated }
 
 @Composable
 internal fun PhotoTimeline(
+    journal: PhotoJournalActions,
     photos: List<TripPhoto>,
     onEditLocation: (TripPhoto) -> Unit,
     onBatchEditLocation: ((List<Long>) -> Unit)? = null,
@@ -333,6 +334,7 @@ internal fun PhotoTimeline(
     val openViewerId = viewingPhotoId
     if (openViewerId != null && orderedVisiblePhotos.any { it.id == openViewerId }) {
         PhotoViewerDialog(
+            journal = journal,
             photos = orderedVisiblePhotos,
             initialPhotoId = openViewerId,
             onDismiss = { viewingPhotoId = null },

@@ -255,9 +255,9 @@ fun TripListScreen(
 
     val renamingTrip = trips?.firstOrNull { it.id == renamingTripId }
     if (renamingTrip != null) {
-        RenameTripDialog(
+        EditTripDialog(
             trip = renamingTrip,
-            onSave = { title -> model.renameTrip(renamingTrip.id, title) },
+            onSave = { title, note -> model.editTrip(renamingTrip.id, title, note) },
             onDismiss = { renamingTripId = null },
         )
     }
@@ -540,6 +540,9 @@ private fun EqualTripCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                trip.note?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
             if (editing) {
                 IconButton(onClick = onRename) {
@@ -833,68 +836,29 @@ private fun CreateTripDialog(
 }
 
 @Composable
-private fun RenameTripDialog(
+private fun EditTripDialog(
     trip: Trip,
-    onSave: suspend (String) -> Unit,
+    onSave: suspend (String, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var title by rememberSaveable(trip.id) { mutableStateOf(trip.title) }
-    var saving by remember(trip.id) { mutableStateOf(false) }
-    var failed by rememberSaveable(trip.id) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(stringResource(R.string.home_trip_rename_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text(stringResource(R.string.trip_title)) },
-                    singleLine = true,
-                    enabled = !saving,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (failed) {
-                    Text(
-                        stringResource(R.string.home_trip_rename_failed),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = !saving && normalizeTripTitle(title) != null,
-                onClick = {
-                    if (!saving && normalizeTripTitle(title) != null) {
-                        saving = true
-                        failed = false
-                        scope.launch {
-                            try {
-                                onSave(title)
-                                onDismiss()
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                failed = true
-                            } finally {
-                                saving = false
-                            }
-                        }
-                    }
-                },
-            ) {
-                Text(stringResource(R.string.save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !saving) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
-    )
+    var note by rememberSaveable(trip.id) { mutableStateOf(trip.note.orEmpty()) }
+    JournalDialog(
+        title = stringResource(R.string.home_trip_rename_title),
+        dismiss = onDismiss,
+        valid = normalizeTripTitle(title) != null,
+        save = { onSave(title, note) },
+    ) { enabled ->
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            label = { Text(stringResource(R.string.trip_title)) },
+            singleLine = true,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        NoteField(note, R.string.trip_note, enabled) { note = it }
+    }
 }
 
 @Composable

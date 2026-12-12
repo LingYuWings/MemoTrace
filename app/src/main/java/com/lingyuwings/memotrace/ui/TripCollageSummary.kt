@@ -46,7 +46,8 @@ internal fun buildTripCardSummaries(previews: List<TripPhotoPreview>): Map<Long,
         }
         TripCardSummary(
             photoCount = items.size,
-            collageThumbnails = pickCollageThumbnails(items.map { it.thumbnailFileName }),
+            collageThumbnails = items.firstOrNull { it.isCover }?.let { listOf(it.thumbnailFileName) }
+                ?: pickCollageThumbnails(items.map { it.thumbnailFileName }),
             dateRangeText = formatTripDateRange(dates.minOrNull(), dates.maxOrNull()),
         )
     }

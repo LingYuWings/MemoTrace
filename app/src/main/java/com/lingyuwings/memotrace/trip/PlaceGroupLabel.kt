@@ -31,6 +31,7 @@ data class PlaceGroupLabel(
     val anchorLatitude: Double,
     val anchorLongitude: Double,
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val note: String? = null,
 )
 
 @Dao

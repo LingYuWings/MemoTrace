@@ -25,6 +25,10 @@
   - 按拍摄时间从早到晚（行程推进顺序）分天展示多列相册网格，同秒保持导入顺序，无拍摄时间照片归入末尾「时间未知」。
   - 点击照片弹出全屏预览与详细信息面板（拍摄时间、时区状态、设备/参数、原始或手动坐标），支持编辑/清除定位以及批量删除照片记录（不删除系统相册原图）。
 
+- **旅行日志与封面**
+  - 在首页通过「编辑旅行」填写简介。在照片详情中打开「备注与旅行封面」，可添加配文或将这张照片设为旅行封面。取消选择或移除封面照片后，首页恢复自动拼图。
+  - 在「地点组」里编辑名称和备注。组内至少有两张照片具备有效拍摄时间时，详情显示首末拍摄时间和估算停留时长。
+
 - **地点组与自定义命名**
   - 自动将 150 米范围内的照片合并为同一「地点组」，以最早照片为组封面图。
   - 旅行内提供独立的「地点组」标签页，支持浏览各组照片、自定义或恢复地点名称（Room 本地持久化），并与地图双向跳转定位。
@@ -59,7 +63,7 @@
 | --- | --- |
 | 语言与构建 | Kotlin 2.3 · AGP 8.13.2 · Gradle 8.13 · JDK 17 字节码（`minSdk = 29`，`compileSdk / targetSdk = 35`） |
 | 界面与导航 | Jetpack Compose Material 3 1.4 · Navigation Compose · Material 3 标准动效 · 深浅色与动态取色 |
-| 数据持久化 | Room 2.7（KSP，schema 导出位于 `app/schemas/`，当前 v4）· SharedPreferences（排除云备份） |
+| 数据持久化 | Room 2.7（KSP，schema 导出位于 `app/schemas/`，当前 v5）· SharedPreferences（排除云备份） |
 | 媒体与地图 | AndroidX ExifInterface · 高德 3D 地图 SDK（可选，支持 `-PenableAmap=false` 纯开源构建）· 自研 Compose 瓦片地图视图（Esri / OSM / Google 2D Tiles） |
 
 ```text
@@ -68,7 +72,7 @@ app/src/
 │   ├── MainActivity.kt              # 入口，持久化主题、地图底图服务商与用户 API Key
 │   ├── ui/                          # 导航、旅行列表、旅行详情、分天相册、照片预览、地点组、应用内相册、设置与密钥教程页
 │   ├── photo/                       # 原图 URI 解析、权限检查、媒体库查询、并发流式导入、EXIF 时间/参数读取与 512px 缩略图存储
-│   ├── trip/                        # Room 数据库（v4）、迁移、Trip / PlaceGroupLabel / CachedRoute 实体与仓库
+│   ├── trip/                        # Room 数据库（v5）、迁移、Trip / PlaceGroupLabel / CachedRoute 实体与仓库
 │   └── map/                         # 坐标与足迹派生、地点分组与缩放聚类、曲线平滑、行程动画引擎、Esri/OSM/Google 2D 瓦片视图
 ├── amap/java/com/lingyuwings/memotrace/map/
 │   ├── AmapConfig.kt                # 高德隐私初始化、HTTPS 配置与 WGS84 → GCJ-02 转换（默认启用）

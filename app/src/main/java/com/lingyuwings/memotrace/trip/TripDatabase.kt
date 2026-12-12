@@ -20,12 +20,17 @@ data class Trip(
     val title: String,
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val captureTimeZoneId: String? = null,
+    val note: String? = null,
+    val coverPhotoId: Long? = null,
 )
 
 @Dao
 interface TripDao {
     @Query("SELECT * FROM trips ORDER BY id DESC")
     fun observeTrips(): Flow<List<Trip>>
+
+    @Query("UPDATE trips SET coverPhotoId = :photoId WHERE id = :tripId")
+    suspend fun setCover(tripId: Long, photoId: Long?)
 
     @Insert
     suspend fun insert(trip: Trip): Long
@@ -36,8 +41,8 @@ interface TripDao {
     @Query("UPDATE trips SET captureTimeZoneId = :zone WHERE id = :tripId AND captureTimeZoneId IS NULL")
     suspend fun setCaptureTimeZone(tripId: Long, zone: String)
 
-    @Query("UPDATE trips SET title = :title WHERE id = :tripId")
-    suspend fun rename(tripId: Long, title: String): Int
+    @Query("UPDATE trips SET title = :title, note = :note WHERE id = :tripId")
+    suspend fun edit(tripId: Long, title: String, note: String?): Int
 
     @Query("DELETE FROM trips WHERE id = :tripId")
     suspend fun deleteById(tripId: Long): Int
@@ -51,7 +56,7 @@ interface TripDao {
         TripSegmentRoute::class,
         CachedRouteQuery::class,
     ],
-    version = 4,
+    version = 5,
 )
 abstract class TripDatabase : RoomDatabase() {
     abstract fun tripDao(): TripDao
@@ -156,6 +161,15 @@ abstract class TripDatabase : RoomDatabase() {
             }
         }
 
+        private val migration4To5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE trips ADD COLUMN note TEXT")
+                db.execSQL("ALTER TABLE trips ADD COLUMN coverPhotoId INTEGER")
+                db.execSQL("ALTER TABLE trip_place_groups ADD COLUMN note TEXT")
+                db.execSQL("ALTER TABLE trip_photos ADD COLUMN note TEXT")
+            }
+        }
+
         @Volatile
         private var instance: TripDatabase? = null
 
@@ -164,7 +178,7 @@ abstract class TripDatabase : RoomDatabase() {
                 context.applicationContext,
                 TripDatabase::class.java,
                 "memotrace.db",
-            ).addMigrations(migration1To2, migration2To3, migration3To4).build().also { instance = it }
+            ).addMigrations(migration1To2, migration2To3, migration3To4, migration4To5).build().also { instance = it }
         }
     }
 }

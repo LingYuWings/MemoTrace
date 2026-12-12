@@ -69,10 +69,12 @@ internal fun TripDetailScreen(
     onSaveLocations: suspend (List<Long>, PhotoLocation) -> Unit,
     onClearLocations: suspend (List<Long>) -> Unit,
     onDeletePhotos: suspend (List<Long>) -> Unit,
-    onRenameGroup: suspend (PhotoPlaceGroup, String) -> Unit,
+    onEditGroup: suspend (PhotoPlaceGroup, String, String) -> Unit,
+    onSavePhotoJournal: suspend (TripPhoto, String, Boolean) -> Unit,
     onBack: () -> Unit,
 ) {
     val trip = trips?.firstOrNull { it.id == tripId }
+    val journal = PhotoJournalActions(trip?.coverPhotoId, onSavePhotoJournal)
     val context = LocalContext.current
     var page by rememberSaveable(tripId) { mutableStateOf(TripPage.Timeline) }
     var editingLocationPhotoIds by rememberSaveable(tripId) { mutableStateOf(emptyList<Long>()) }
@@ -203,6 +205,7 @@ internal fun TripDetailScreen(
                     ) { current ->
                         when (current) {
                             TripPage.Timeline -> PhotoTimeline(
+                                journal = journal,
                                 photos = photos,
                                 onEditLocation = { editingLocationPhotoIds = listOf(it.id) },
                                 onBatchEditLocation = { editingLocationPhotoIds = it },
@@ -216,7 +219,8 @@ internal fun TripDetailScreen(
                                 unlocatedCount = unlocatedCount,
                                 selectedGroupKey = selectedGroupKey,
                                 onSelectGroup = { selectedGroupKey = it },
-                                onRenameGroup = onRenameGroup,
+                                onEditGroup = onEditGroup,
+                                journal = journal,
                                 onLocateOnMap = { group ->
                                     mapFocusGroupKey = group.key
                                     page = TripPage.Map

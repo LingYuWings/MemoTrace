@@ -9,9 +9,8 @@
     <string name="home_edit_trips">编辑</string>
     <string name="home_edit_done">完成</string>
     <string name="home_trip_more_actions">更多操作</string>
-    <string name="home_trip_rename">重命名</string>
-    <string name="home_trip_rename_title">编辑旅行名称</string>
-    <string name="home_trip_rename_failed">名称保存失败，请重试</string>
+    <string name="home_trip_rename">编辑旅行</string>
+    <string name="home_trip_rename_title">编辑旅行</string>
     <string name="home_trip_delete">删除旅行</string>
     <string name="home_trip_delete_confirm_title">删除旅行日志</string>
     <string name="home_trip_delete_confirm_message">确定删除「%1$s」及其中的 %2$d 张照片记录和地点组吗？系统相册中的原图不会被删除。</string>
