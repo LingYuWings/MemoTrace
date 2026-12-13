@@ -41,6 +41,7 @@ data class TripPhoto(
     val manualLatitude: Double? = null,
     val manualLongitude: Double? = null,
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val note: String? = null,
 ) {
     @get:Ignore
     val latitude: Double? get() = manualLatitude ?: originalLatitude
@@ -61,6 +62,7 @@ data class TripPhotoPreview(
     val thumbnailFileName: String,
     val capturedAtMillis: Long?,
     val capturedAtText: String?,
+    val isCover: Boolean = false,
 )
 
 @Dao
@@ -75,14 +77,24 @@ abstract class TripPhotoDao {
 
     @Query(
         """
-        SELECT tripId, id, thumbnailFileName, capturedAtMillis, capturedAtText
-        FROM trip_photos
-        ORDER BY tripId, capturedAtMillis IS NULL, capturedAtMillis, id
+        SELECT p.tripId, p.id, p.thumbnailFileName, p.capturedAtMillis, p.capturedAtText,
+               p.id IS t.coverPhotoId AS isCover
+        FROM trip_photos p JOIN trips t ON t.id = p.tripId
+        ORDER BY p.tripId, p.capturedAtMillis IS NULL, p.capturedAtMillis, p.id
         """,
     )
     abstract fun observeTripPreviews(): Flow<List<TripPhotoPreview>>
 
-    @Query("SELECT * FROM trip_photos WHERE tripId = :tripId ORDER BY capturedAtMillis IS NULL, capturedAtMillis, id LIMIT 1")
+    @Query("UPDATE trip_photos SET note = :note WHERE tripId = :tripId AND id = :id")
+    abstract suspend fun setNote(tripId: Long, id: Long, note: String?): Int
+
+    @Query(
+        """
+        SELECT p.* FROM trip_photos p JOIN trips t ON t.id = p.tripId
+        WHERE p.tripId = :tripId
+        ORDER BY (p.id IS t.coverPhotoId) DESC, p.capturedAtMillis IS NULL, p.capturedAtMillis, p.id LIMIT 1
+        """,
+    )
     abstract fun observeCover(tripId: Long): Flow<TripPhoto?>
 
     @Query("SELECT tripId, COUNT(*) AS count FROM trip_photos GROUP BY tripId")

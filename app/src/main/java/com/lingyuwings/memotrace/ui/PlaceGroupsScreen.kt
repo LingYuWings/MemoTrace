@@ -2,6 +2,7 @@ package com.lingyuwings.memotrace.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -50,14 +53,15 @@ internal fun PlaceGroupsScreen(
     unlocatedCount: Int,
     selectedGroupKey: String?,
     onSelectGroup: (String?) -> Unit,
-    onRenameGroup: suspend (PhotoPlaceGroup, String) -> Unit,
+    onEditGroup: suspend (PhotoPlaceGroup, String, String) -> Unit,
+    journal: PhotoJournalActions,
     onLocateOnMap: (PhotoPlaceGroup) -> Unit,
     onEditLocation: (TripPhoto) -> Unit,
-    onBatchEditLocation: ((List<Long>) -> Unit)? = null,
     onClearLocations: suspend (List<Long>) -> Unit,
     onDeletePhotos: suspend (List<Long>) -> Unit,
     onOpenTimeline: () -> Unit,
     modifier: Modifier = Modifier,
+    onBatchEditLocation: ((List<Long>) -> Unit)? = null,
     onShowMessage: (String) -> Unit = {},
     selectionResetNonce: Int = 0,
 ) {
@@ -93,6 +97,7 @@ internal fun PlaceGroupsScreen(
     if (selectedGroup != null) {
         PlaceGroupDetailView(
             group = selectedGroup,
+            journal = journal,
             onBackToList = { onSelectGroup(null) },
             onRename = { renamingKey = selectedGroup.key },
             onLocateOnMap = { onLocateOnMap(selectedGroup) },
@@ -146,10 +151,10 @@ internal fun PlaceGroupsScreen(
 
     val renamingGroup = groups.firstOrNull { it.key == renamingKey }
     if (renamingGroup != null) {
-        PlaceGroupRenameDialog(
+        EditPlaceGroupDialog(
             group = renamingGroup,
             onDismiss = { renamingKey = null },
-            onSave = { name -> onRenameGroup(renamingGroup, name) },
+            onSave = { name, note -> onEditGroup(renamingGroup, name, note) },
         )
     }
 
@@ -236,6 +241,9 @@ private fun PlaceGroupCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                group.note?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 Text(
                     text = stringResource(R.string.photo_coordinates, group.center.latitude, group.center.longitude),
                     style = MaterialTheme.typography.bodySmall,
@@ -254,6 +262,7 @@ private fun PlaceGroupCard(
 @Composable
 private fun PlaceGroupDetailView(
     group: PhotoPlaceGroup,
+    journal: PhotoJournalActions,
     onBackToList: () -> Unit,
     onRename: () -> Unit,
     onLocateOnMap: () -> Unit,
@@ -267,148 +276,112 @@ private fun PlaceGroupDetailView(
     modifier: Modifier = Modifier,
 ) {
     val displayName = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
-    Column(modifier.fillMaxSize()) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val headerMaxHeight = maxHeight * 0.6f
+        Column(Modifier.fillMaxSize()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth().heightIn(max = headerMaxHeight),
             ) {
-                TextButton(
-                    onClick = onBackToList,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(stringResource(R.string.place_group_back_to_list))
-                }
-                Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = listOf(
-                        stringResource(R.string.place_group_photo_count, group.photos.size),
-                        stringResource(R.string.photo_coordinates, group.center.latitude, group.center.longitude),
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onRename) {
-                        Text(stringResource(R.string.place_group_rename))
+                    TextButton(
+                        onClick = onBackToList,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
+                    ) {
+                        Text(stringResource(R.string.place_group_back_to_list))
                     }
-                    Button(onClick = onLocateOnMap) {
-                        Text(stringResource(R.string.place_group_locate_on_map))
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = listOf(
+                            stringResource(R.string.place_group_photo_count, group.photos.size),
+                            stringResource(R.string.photo_coordinates, group.center.latitude, group.center.longitude),
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    group.note?.let {
+                        Text(it, style = MaterialTheme.typography.bodyMedium)
                     }
-                    TextButton(onClick = onClearGroupLocations) {
-                        Text(stringResource(R.string.place_group_clear_location))
+                    group.stay?.let { stay ->
+                        Text(
+                            stringResource(R.string.place_stay, stay.start, stay.end, stayDuration(stay.minutes)),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onRename) {
+                            Text(stringResource(R.string.place_group_rename))
+                        }
+                        Button(onClick = onLocateOnMap) {
+                            Text(stringResource(R.string.place_group_locate_on_map))
+                        }
+                        TextButton(onClick = onClearGroupLocations) {
+                            Text(stringResource(R.string.place_group_clear_location))
+                        }
                     }
                 }
             }
+            HorizontalDivider()
+            PhotoTimeline(
+                photos = group.photos,
+                journal = journal,
+                onEditLocation = onEditLocation,
+                onBatchEditLocation = onBatchEditLocation,
+                onClearLocations = onClearLocations,
+                onDeletePhotos = onDeletePhotos,
+                onShowMessage = onShowMessage,
+                showFilterBar = false,
+                selectionResetNonce = selectionResetNonce,
+            )
         }
-        HorizontalDivider()
-        PhotoTimeline(
-            photos = group.photos,
-            onEditLocation = onEditLocation,
-            onBatchEditLocation = onBatchEditLocation,
-            onClearLocations = onClearLocations,
-            onDeletePhotos = onDeletePhotos,
-            onShowMessage = onShowMessage,
-            showFilterBar = false,
-            selectionResetNonce = selectionResetNonce,
-        )
     }
 }
 
 @Composable
-private fun PlaceGroupRenameDialog(
+private fun stayDuration(minutes: Long): String = when {
+    minutes < 1 -> stringResource(R.string.stay_under_minute)
+    minutes < 60 -> stringResource(R.string.stay_minutes, minutes)
+    minutes % 60 == 0L -> stringResource(R.string.stay_hours, minutes / 60)
+    else -> stringResource(R.string.stay_hours_minutes, minutes / 60, minutes % 60)
+}
+
+@Composable
+private fun EditPlaceGroupDialog(
     group: PhotoPlaceGroup,
     onDismiss: () -> Unit,
-    onSave: suspend (String) -> Unit,
+    onSave: suspend (String, String) -> Unit,
 ) {
+    var note by rememberSaveable(group.key) { mutableStateOf(group.note.orEmpty()) }
     var draft by rememberSaveable(group.key) { mutableStateOf(group.customName.orEmpty()) }
-    var saving by remember(group.key) { mutableStateOf(false) }
-    var failed by rememberSaveable(group.key) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(stringResource(R.string.place_group_rename_dialog_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    label = { Text(stringResource(R.string.place_group_rename_label)) },
-                    placeholder = { Text(stringResource(R.string.place_group_rename_hint)) },
-                    singleLine = true,
-                    enabled = !saving,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (!group.customName.isNullOrBlank()) {
-                    TextButton(
-                        enabled = !saving,
-                        onClick = {
-                            saving = true
-                            failed = false
-                            scope.launch {
-                                try {
-                                    onSave("")
-                                    onDismiss()
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    failed = true
-                                } finally {
-                                    saving = false
-                                }
-                            }
-                        },
-                    ) {
-                        Text(stringResource(R.string.place_group_rename_clear))
-                    }
-                }
-                if (failed) {
-                    Text(
-                        stringResource(R.string.place_group_rename_failed),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
+    JournalDialog(
+        title = stringResource(R.string.place_group_rename_dialog_title),
+        dismiss = onDismiss,
+        save = { onSave(draft, note) },
+    ) { enabled ->
+        OutlinedTextField(
+            value = draft,
+            onValueChange = { draft = it.take(40) },
+            label = { Text(stringResource(R.string.place_group_rename_label)) },
+            placeholder = { Text(stringResource(R.string.place_group_rename_hint)) },
+            singleLine = true,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        NoteField(note, R.string.place_note, enabled) { note = it }
+        if (draft.isNotEmpty()) {
+            TextButton(enabled = enabled, onClick = { draft = "" }) {
+                Text(stringResource(R.string.place_group_rename_clear))
             }
-        },
-        confirmButton = {
-            Button(
-                enabled = !saving,
-                onClick = {
-                    if (!saving) {
-                        saving = true
-                        failed = false
-                        scope.launch {
-                            try {
-                                onSave(draft)
-                                onDismiss()
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                failed = true
-                            } finally {
-                                saving = false
-                            }
-                        }
-                    }
-                },
-            ) {
-                Text(stringResource(R.string.save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !saving) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
-    )
+        }
+    }
 }

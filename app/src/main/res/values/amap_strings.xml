@@ -37,12 +37,11 @@
     <string name="place_groups_empty_title">还没有地点组</string>
     <string name="place_groups_empty_description">带有拍摄地点的照片会自动按 150 米范围合并为地点组，你可以在这里浏览和命名。</string>
     <string name="place_groups_unlocated_hint">另有 %1$d 张照片缺少地点，前往时间线补填后会自动归入地点组。</string>
-    <string name="place_group_rename">命名</string>
-    <string name="place_group_rename_dialog_title">命名地点组</string>
+    <string name="place_group_rename">编辑</string>
+    <string name="place_group_rename_dialog_title">编辑地点组</string>
     <string name="place_group_rename_label">地点名称</string>
     <string name="place_group_rename_hint">例如：断桥残雪、西湖边</string>
-    <string name="place_group_rename_clear">恢复默认</string>
-    <string name="place_group_rename_failed">名称保存失败，请重试</string>
+    <string name="place_group_rename_clear">恢复默认名称</string>
     <string name="place_group_back_to_list">返回全部地点组</string>
     <string name="place_group_locate_on_map">在地图查看</string>
     <string name="place_group_photo_count">%1$d 张照片</string>

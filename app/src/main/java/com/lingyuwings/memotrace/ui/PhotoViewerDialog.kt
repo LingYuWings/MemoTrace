@@ -92,6 +92,7 @@ private val viewerBitmapCache = object : LruCache<Long, Bitmap>(32 * 1024 * 1024
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PhotoViewerDialog(
+    journal: PhotoJournalActions,
     photos: List<TripPhoto>,
     initialPhotoId: Long,
     onDismiss: () -> Unit,
@@ -215,6 +216,7 @@ internal fun PhotoViewerDialog(
         if (showInfoSheet) {
             ModalBottomSheet(onDismissRequest = { showInfoSheet = false }) {
                 PhotoInfoSheetContent(
+                    journal = journal,
                     photo = currentPhoto,
                     onEditLocation = {
                         showInfoSheet = false
@@ -532,6 +534,7 @@ private fun ViewerActionButton(
 
 @Composable
 private fun PhotoInfoSheetContent(
+    journal: PhotoJournalActions,
     photo: TripPhoto,
     onEditLocation: () -> Unit,
     onClearLocation: (() -> Unit)?,
@@ -552,6 +555,9 @@ private fun PhotoInfoSheetContent(
             else -> null
         }
     }
+    var editingNote by rememberSaveable(photo.id) { mutableStateOf(false) }
+    if (editingNote) PhotoNoteDialog(photo, journal) { editingNote = false }
+
     val timeSubtitle = buildList {
         when (photo.captureTimeSource) {
             CaptureTimeSource.EXIF.name -> add(stringResource(R.string.photo_info_time_exif))
@@ -582,6 +588,11 @@ private fun PhotoInfoSheetContent(
             subtitle = timeSubtitle.ifEmpty { null },
         )
 
+        HorizontalDivider()
+
+        photo.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        if (journal.coverId == photo.id) Text(stringResource(R.string.current_cover))
+        OutlinedButton(onClick = { editingNote = true }) { Text(stringResource(R.string.photo_journal)) }
         HorizontalDivider()
 
         // 2. File & Camera EXIF section

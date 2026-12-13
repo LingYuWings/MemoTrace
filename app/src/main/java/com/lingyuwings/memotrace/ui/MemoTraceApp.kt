@@ -179,11 +179,13 @@ fun MemoTraceApp(
                 onDeletePhotos = { photoIds ->
                     model.deletePhotos(id, photoIds)
                 },
-                onRenameGroup = { group, name ->
-                    model.setPlaceGroupName(
+                onSavePhotoJournal = { photo, note, cover -> model.savePhotoJournal(id, photo.id, note, cover) },
+                onEditGroup = { group, name, note ->
+                    model.editPlaceGroup(
                         tripId = id,
                         groupKey = group.key,
                         rawName = name,
+                        note = note,
                         latitude = group.center.latitude,
                         longitude = group.center.longitude,
                     )

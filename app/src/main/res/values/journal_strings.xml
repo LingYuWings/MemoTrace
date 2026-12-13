@@ -1,0 +1,14 @@
+<resources>
+    <string name="trip_note">旅行简介（可选）</string>
+    <string name="place_note">地点备注（可选）</string>
+    <string name="place_stay">%1$s 至 %2$s · 停留 %3$s</string>
+    <string name="stay_under_minute">不足 1 分钟</string>
+    <string name="stay_minutes">%1$d 分钟</string>
+    <string name="stay_hours">%1$d 小时</string>
+    <string name="stay_hours_minutes">%1$d 小时 %2$d 分钟</string>
+    <string name="photo_note">照片备注（可选）</string>
+    <string name="photo_journal">备注与旅行封面</string>
+    <string name="photo_cover">设为旅行封面</string>
+    <string name="current_cover">当前旅行封面</string>
+    <string name="journal_failed">保存失败，请重试</string>
+</resources>
