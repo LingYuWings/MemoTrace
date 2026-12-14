@@ -1,0 +1,31 @@
+<resources>
+    <string name="backup_title">本地备份与恢复</string>
+    <string name="backup_summary">把所有旅行、时间线、位置、备注、封面和缩略图保存为 ZIP。备份不含原图、相册访问地址或地图密钥。</string>
+    <string name="backup_export">导出备份</string>
+    <string name="backup_restore">恢复备份</string>
+    <string name="backup_export_destination">选择保存位置</string>
+    <string name="backup_restore_confirm">确认恢复</string>
+    <string name="backup_restore_explanation">只添加本机没有的旅行。已存在的旅行会跳过，保留本机编辑。恢复后无需相册权限即可查看缩略图。</string>
+    <string name="backup_encrypt">使用密码加密</string>
+    <string name="backup_password">备份密码</string>
+    <string name="backup_password_repeat">再次输入密码</string>
+    <string name="backup_password_mismatch">两次输入的密码不一致</string>
+    <string name="backup_password_hint">请妥善保管密码。迹忆不保存密码，忘记后无法恢复加密备份。</string>
+    <string name="backup_restore_hint">加密备份需要密码，明文备份请留空。</string>
+    <string name="backup_plain_warning">明文 ZIP 中的照片缩略图、拍摄时间、位置和备注可被任何拿到文件的人查看。请保存在可信位置。</string>
+    <string name="backup_export_running">正在导出旅行…</string>
+    <string name="backup_restore_running">正在检查备份并恢复旅行…</string>
+    <string name="backup_export_success">已导出 %1$d 趟旅行、%2$d 张照片的记录与缩略图。</string>
+    <string name="backup_restore_success">已恢复 %1$d 趟旅行、%2$d 张照片的记录与缩略图，跳过 %3$d 趟已有旅行。</string>
+    <string name="backup_export_failed">导出失败，请检查保存位置、可用空间与缩略图是否完整。请勿使用未完成的文件。</string>
+    <string name="backup_restore_failed">恢复失败，请检查文件访问权限和可用空间。原有旅行未被修改。</string>
+    <string name="backup_password_error">需要正确的备份密码，或加密内容已损坏。请检查后重试。</string>
+    <string name="backup_invalid">文件损坏或不是有效的迹忆备份，未导入旅行。</string>
+    <string name="backup_version_error">当前版本不支持此备份格式，未导入旅行。</string>
+    <string name="backup_picker_failed">无法打开系统文件选择器，请稍后重试。</string>
+    <string name="backup_export_expired">导出设置已失效，请重新选择加密方式后导出。</string>
+    <string name="backup_export_cancelled">已取消导出，请勿使用未完成的文件。</string>
+    <string name="backup_restore_cancelled">已停止恢复，原有旅行未被修改。</string>
+    <string name="backup_photo_thumbnail">仅有备份缩略图</string>
+    <string name="backup_photo_reconnect">尚未关联原图。向本次旅行重新添加同一份原始文件即可关联，不会重复添加照片。</string>
+</resources>

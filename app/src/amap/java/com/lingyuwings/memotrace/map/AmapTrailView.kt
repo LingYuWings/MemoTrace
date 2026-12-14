@@ -48,7 +48,8 @@ import kotlinx.coroutines.delay
 internal fun AmapTrailView(
     apiKey: String,
     groups: List<PhotoPlaceGroup>,
-    segments: List<PhotoSegment>,
+    anchors: Map<Wgs84, RoutePoint>,
+    lines: List<List<RoutePoint>>,
     onGroupClick: (PhotoPlaceGroup) -> Unit,
     onLoadState: (MapLoadState) -> Unit,
     modifier: Modifier = Modifier,
@@ -83,7 +84,6 @@ internal fun AmapTrailView(
     val view = remember(context, apiKey) {
         AmapTrailController(
             context = context,
-            key = apiKey,
             parentComposition = parentComposition,
             overlayState = overlayState,
             onGroup = { currentGroupClick(it) },
@@ -94,7 +94,7 @@ internal fun AmapTrailView(
         factory = { view.create() },
         modifier = modifier,
         update = {
-            view.draw(groups, segments, dark, markerPalette)
+            view.draw(groups, anchors, lines, dark, markerPalette)
             view.updatePlayback(playbackFrame)
         },
     )
@@ -136,7 +136,6 @@ internal fun AmapTrailView(
 
 private class AmapTrailController(
     private val context: Context,
-    private val key: String,
     private val parentComposition: CompositionContext,
     private val overlayState: androidx.compose.runtime.State<(@Composable () -> Unit)?>,
     private val onGroup: (PhotoPlaceGroup) -> Unit,
@@ -155,8 +154,13 @@ private class AmapTrailController(
     private var tripOverviewZoom = 11.0
     private var lastClusteredZoom = Double.NaN
     private var groups = emptyList<PhotoPlaceGroup>()
-    private var segments = emptyList<PhotoSegment>()
+    private var lines = emptyList<List<RoutePoint>>()
+    private val clusterMarkers = mutableListOf<Marker>()
+    private var overviewWidth = 0.0
+    private var overviewHeight = 0.0
     private var mapCoordinates = emptyMap<Wgs84, LatLng>()
+    private var projectedAnchors = emptyMap<Wgs84, RoutePoint>()
+    private var pendingFrame: TrailPlaybackFrame? = null
     private val clusterByMarkerId = mutableMapOf<String, MapGroupCluster>()
 
     // Dedicated in-place playback overlays so 60/120fps animation never flickers markers.
@@ -173,7 +177,6 @@ private class AmapTrailController(
     fun create(): View {
         val container = FrameLayout(context)
         try {
-            configureAmap(context, key)
             val view = TextureMapView(context)
             mapView = view
             view.onCreate(null)
@@ -200,7 +203,7 @@ private class AmapTrailController(
                     val zoom = position?.zoom?.toDouble() ?: return
                     currentZoom = zoom
                     if (!playbackActive && (lastClusteredZoom.isNaN() || abs(zoom - lastClusteredZoom) >= 0.35)) {
-                        redrawOverlays()
+                        redrawMarkers()
                     }
                 }
             })
@@ -209,6 +212,7 @@ private class AmapTrailController(
                 fitInitialCamera()
                 currentZoom = controller.cameraPosition?.zoom?.toDouble() ?: currentZoom
                 redrawOverlays()
+                updatePlayback(pendingFrame)
                 onLoad(MapLoadState.Ready)
             }
             container.addView(
@@ -250,7 +254,8 @@ private class AmapTrailController(
 
     fun draw(
         newGroups: List<PhotoPlaceGroup>,
-        newSegments: List<PhotoSegment>,
+        newAnchors: Map<Wgs84, RoutePoint>,
+        newLines: List<List<RoutePoint>>,
         useDarkMap: Boolean,
         newMarkerPalette: MarkerPalette,
     ) {
@@ -263,19 +268,16 @@ private class AmapTrailController(
                 dark = useDarkMap
             }
             markerPalette = newMarkerPalette
-            if (!themeChanged && !paletteChanged && newGroups == groups && newSegments == segments) return
-            val allPoints = buildSet {
-                newGroups.forEach { add(it.center) }
-                newSegments.forEach {
-                    add(it.from)
-                    add(it.to)
-                }
-            }
-            if (allPoints != mapCoordinates.keys) {
-                mapCoordinates = allPoints.associateWith { it.toAmapCoordinate(context) }
+            if (!themeChanged && !paletteChanged && newGroups == groups && newLines == lines &&
+                newAnchors == projectedAnchors
+            ) return
+            if (newAnchors != projectedAnchors) {
+                projectedAnchors = newAnchors
+                mapCoordinates = newAnchors.mapValues { (_, point) -> LatLng(point.latitude, point.longitude) }
+                overviewWidth = 0.0
             }
             groups = newGroups
-            segments = newSegments
+            lines = newLines
             fitInitialCamera()
             redrawOverlays()
         } catch (_: Exception) {
@@ -286,6 +288,7 @@ private class AmapTrailController(
     }
 
     fun updatePlayback(frame: TrailPlaybackFrame?) {
+        pendingFrame = frame
         val map = map ?: return
         if (!loaded) return
         if (frame == null) {
@@ -299,7 +302,7 @@ private class AmapTrailController(
                 val liveZoom = map.cameraPosition?.zoom?.toDouble()
                 if (liveZoom != null) currentZoom = liveZoom
                 if (lastClusteredZoom.isNaN() || abs(currentZoom - lastClusteredZoom) >= 0.35) {
-                    redrawOverlays()
+                    redrawMarkers()
                 }
             }
             return
@@ -371,6 +374,7 @@ private class AmapTrailController(
                 } else {
                     ((nowNanos - lastPlaybackFrameNanos) / 1_000_000_000.0).coerceIn(0.001, 0.05)
                 }
+                val seek = frame.isSeekFrom(lastPlaybackElapsedMs)
                 lastPlaybackFrameNanos = nowNanos
                 lastPlaybackElapsedMs = frame.elapsedMs
 
@@ -394,7 +398,9 @@ private class AmapTrailController(
                     viewportWidthPx = viewWidthPx,
                     tileSizePx = tileSizePx,
                 )
-                val nextCam = stepPlaybackCamera(
+                val nextCam = if (seek) {
+                    PlaybackCameraState(headPoint.latitude, headPoint.longitude, targetZoom)
+                } else stepPlaybackCamera(
                     current = currentCam,
                     head = headPoint,
                     legMidpoint = frame.legMidpoint,
@@ -419,7 +425,7 @@ private class AmapTrailController(
             playbackCameraState = null
             lastPlaybackElapsedMs = frame.elapsedMs
             lastPlaybackFrameNanos = 0L
-            fitAllGroupsAnimated()
+            fitAllGroupsAnimated(animated = !frame.reducedMotion)
         } else if (!frame.finished) {
             lastPlaybackFinished = false
         }
@@ -430,8 +436,10 @@ private class AmapTrailController(
         val viewW = (view?.width ?: 0).toDouble()
         val viewH = (view?.height ?: 0).toDouble()
         val tileSize = DEFAULT_TILE_SIZE_PX * density.coerceIn(1f, 2.5f)
-        if (groups.size >= 2 && viewW > 1.0 && viewH > 1.0) {
-            return computeFitCamera(
+        if (groups.size >= 2 && viewW > 1.0 && viewH > 1.0 && (overviewWidth != viewW || overviewHeight != viewH)) {
+            overviewWidth = viewW
+            overviewHeight = viewH
+            tripOverviewZoom = computeFitCamera(
                 points = groups.map { it.center },
                 viewportWidthPx = viewW,
                 viewportHeightPx = viewH,
@@ -478,17 +486,18 @@ private class AmapTrailController(
         }
     }
 
-    private fun fitAllGroupsAnimated() {
+    private fun fitAllGroupsAnimated(animated: Boolean = android.animation.ValueAnimator.areAnimatorsEnabled()) {
         val map = map ?: return
         val points = groups.mapNotNull { mapCoordinates[it.center] }.distinct()
         if (points.isEmpty()) return
-        if (points.size == 1) {
-            map.animateCamera(CameraUpdateFactory.newLatLngZoom(points.single(), 15f))
-            return
+        val update = if (points.size == 1) {
+            CameraUpdateFactory.newLatLngZoom(points.single(), 15f)
+        } else {
+            val bounds = LatLngBounds.builder()
+            points.forEach(bounds::include)
+            CameraUpdateFactory.newLatLngBounds(bounds.build(), (64 * density).toInt())
         }
-        val bounds = LatLngBounds.builder()
-        points.forEach(bounds::include)
-        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), (64 * density).toInt()))
+        if (animated) map.animateCamera(update) else map.moveCamera(update)
     }
 
     fun focusOn(group: PhotoPlaceGroup) {
@@ -514,20 +523,11 @@ private class AmapTrailController(
 
     private fun redrawOverlays() {
         val map = map ?: return
-        val activePalette = markerPalette ?: return
         clearPlaybackOverlays()
         map.clear()
-        clusterByMarkerId.clear()
-
-        for (segment in segments) {
-            val start = mapCoordinates[segment.from] ?: continue
-            val end = mapCoordinates[segment.to] ?: continue
-            val arc = buildCurvedArc(
-                RoutePoint(start.latitude, start.longitude),
-                RoutePoint(end.latitude, end.longitude),
-                steps = 20,
-                curvature = 0.14,
-            ).map { LatLng(it.latitude, it.longitude) }
+        clusterMarkers.clear()
+        for (line in lines) {
+            val arc = line.map { LatLng(it.latitude, it.longitude) }
             if (arc.size < 2) continue
             map.addPolyline(
                 PolylineOptions().addAll(arc)
@@ -535,12 +535,19 @@ private class AmapTrailController(
                     .width(5f * density)
                     .zIndex(1f)
                     .lineJoinType(PolylineOptions.LineJoinType.LineJoinRound)
-                    .lineCapType(PolylineOptions.LineCapType.LineCapRound)
-                    .setDottedLine(true)
-                    .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE),
+                    .lineCapType(PolylineOptions.LineCapType.LineCapRound),
             )
         }
 
+        redrawMarkers()
+    }
+
+    private fun redrawMarkers() {
+        val map = map ?: return
+        val activePalette = markerPalette ?: return
+        clusterMarkers.forEach { it.remove() }
+        clusterMarkers.clear()
+        clusterByMarkerId.clear()
         val clusterRadiusPx = if (currentZoom >= 17.5) 22.0 * density else 68.0 * density
         val clusters = clusterMapGroups(
             groups = groups,
@@ -558,7 +565,10 @@ private class AmapTrailController(
                     .anchor(0.5f, 1.0f)
                     .icon(BitmapDescriptorFactory.fromBitmap(iconBitmap)),
             )
-            if (marker != null) clusterByMarkerId[marker.id] = cluster
+            if (marker != null) {
+                clusterMarkers.add(marker)
+                clusterByMarkerId[marker.id] = cluster
+            }
         }
     }
 

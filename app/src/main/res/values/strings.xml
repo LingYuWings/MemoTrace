@@ -13,6 +13,5 @@
     <string name="trip_groups">地点组</string>
     <string name="trip_map">地图</string>
     <string name="trip_timeline_empty">还没有照片</string>
-    <string name="trip_map_empty">还没有足迹</string>
     <string name="trip_missing">找不到这趟旅行</string>
 </resources>

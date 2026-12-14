@@ -60,6 +60,7 @@ internal fun TripDetailScreen(
     photos: List<TripPhoto>,
     groupLabels: List<PlaceGroupLabel>,
     importState: PhotoImportState?,
+    onCancelImport: () -> Unit,
     onlineMapEnabled: Boolean,
     mapProvider: MapProvider,
     userApiKeys: MapApiKeys,
@@ -180,7 +181,7 @@ internal fun TripDetailScreen(
                 trips == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 trip == null -> EmptyPage(R.string.trip_missing)
                 else -> {
-                    PhotoImportStatus(importState)
+                    PhotoImportStatus(importState, onCancelImport)
                     PrimaryTabRow(selectedTabIndex = page.ordinal) {
                         TripPage.entries.forEach { tab ->
                             Tab(

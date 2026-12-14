@@ -13,7 +13,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 
-private const val THUMBNAIL_EDGE = 512
+internal const val THUMBNAIL_EDGE = 512
 private const val THUMBNAIL_JPEG_QUALITY = 82
 private const val THUMBNAIL_WRITE_BUFFER_BYTES = 16 * 1024
 private val supportedMimeTypes = setOf("image/jpeg", "image/png", "image/heic", "image/heif")
@@ -21,7 +21,7 @@ private val supportedMimeTypes = setOf("image/jpeg", "image/png", "image/heic", 
 fun photoThumbnailFile(context: Context, fileName: String): File =
     File(thumbnailDirectory(context), fileName)
 
-private fun thumbnailDirectory(context: Context): File =
+internal fun thumbnailDirectory(context: Context): File =
     File(context.noBackupFilesDir, "photo-thumbnails")
 
 internal class UnsupportedPhotoException : IOException()

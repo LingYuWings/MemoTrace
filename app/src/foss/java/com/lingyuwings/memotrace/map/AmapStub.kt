@@ -8,13 +8,18 @@ internal const val AMAP_SDK_INCLUDED: Boolean = false
 
 fun revokeAmapConsent(context: Context) = Unit
 
-internal fun Wgs84.toAmapRoutePoint(context: Context): RoutePoint = RoutePoint(latitude, longitude)
+internal fun prepareAmapAnchors(
+    context: Context,
+    apiKey: String,
+    groups: List<PhotoPlaceGroup>,
+): Map<Wgs84, RoutePoint>? = null
 
 @Composable
 internal fun AmapTrailView(
     apiKey: String,
     groups: List<PhotoPlaceGroup>,
-    segments: List<PhotoSegment>,
+    anchors: Map<Wgs84, RoutePoint>,
+    lines: List<List<RoutePoint>>,
     onGroupClick: (PhotoPlaceGroup) -> Unit,
     onLoadState: (MapLoadState) -> Unit,
     modifier: Modifier = Modifier,
@@ -26,7 +31,7 @@ internal fun AmapTrailView(
 ) {
     OsmTrailView(
         groups = groups,
-        segments = segments,
+        lines = lines,
         onlineTilesEnabled = true,
         onGroupClick = onGroupClick,
         modifier = modifier,

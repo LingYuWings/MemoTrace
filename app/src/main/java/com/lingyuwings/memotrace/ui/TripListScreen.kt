@@ -228,6 +228,7 @@ fun TripListScreen(
                 )
 
                 HomeTab.Settings -> SettingsContent(
+                    model = model,
                     themeMode = themeMode,
                     onThemeModeChange = onThemeModeChange,
                     onlineMapEnabled = onlineMapEnabled,

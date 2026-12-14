@@ -39,6 +39,9 @@ interface PlaceGroupLabelDao {
     @Query("SELECT * FROM trip_place_groups WHERE tripId = :tripId ORDER BY id ASC")
     fun observeLabels(tripId: Long): Flow<List<PlaceGroupLabel>>
 
+    @Query("SELECT * FROM trip_place_groups WHERE tripId = :tripId ORDER BY id")
+    suspend fun snapshot(tripId: Long): List<PlaceGroupLabel>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(label: PlaceGroupLabel): Long
 

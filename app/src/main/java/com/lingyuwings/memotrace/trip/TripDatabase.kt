@@ -1,9 +1,11 @@
 package com.lingyuwings.memotrace.trip
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
@@ -13,21 +15,29 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.photo.TripPhotoDao
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 
-@Entity(tableName = "trips")
+@Entity(tableName = "trips", indices = [Index(value = ["backupId"], unique = true)])
 data class Trip(
     val title: String,
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val captureTimeZoneId: String? = null,
     val note: String? = null,
     val coverPhotoId: Long? = null,
+    @ColumnInfo(defaultValue = "''") val backupId: String = UUID.randomUUID().toString().replace("-", ""),
 )
 
 @Dao
 interface TripDao {
     @Query("SELECT * FROM trips ORDER BY id DESC")
     fun observeTrips(): Flow<List<Trip>>
+
+    @Query("SELECT * FROM trips ORDER BY id")
+    suspend fun snapshot(): List<Trip>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM trips WHERE backupId = :backupId)")
+    suspend fun containsBackupId(backupId: String): Boolean
 
     @Query("UPDATE trips SET coverPhotoId = :photoId WHERE id = :tripId")
     suspend fun setCover(tripId: Long, photoId: Long?)
@@ -56,7 +66,7 @@ interface TripDao {
         TripSegmentRoute::class,
         CachedRouteQuery::class,
     ],
-    version = 5,
+    version = 6,
 )
 abstract class TripDatabase : RoomDatabase() {
     abstract fun tripDao(): TripDao
@@ -170,6 +180,14 @@ abstract class TripDatabase : RoomDatabase() {
             }
         }
 
+        internal val migration5To6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE trips ADD COLUMN backupId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE trips SET backupId = lower(hex(randomblob(16)))")
+                db.execSQL("CREATE UNIQUE INDEX index_trips_backupId ON trips(backupId)")
+            }
+        }
+
         @Volatile
         private var instance: TripDatabase? = null
 
@@ -178,7 +196,8 @@ abstract class TripDatabase : RoomDatabase() {
                 context.applicationContext,
                 TripDatabase::class.java,
                 "memotrace.db",
-            ).addMigrations(migration1To2, migration2To3, migration3To4, migration4To5).build().also { instance = it }
+            ).addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6)
+                .build().also { instance = it }
         }
     }
 }

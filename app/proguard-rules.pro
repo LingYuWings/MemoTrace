@@ -3,6 +3,8 @@
 
 -dontwarn com.amap.api.**
 -dontwarn com.autonavi.**
+# The bundled SDK references this absent class only in its unused GNSS location module.
+-dontwarn com.amap.ams.gnss.GnssSoftLocator
 
 -keep class com.amap.api.maps.** { *; }
 -keep class com.amap.api.mapcore.** { *; }

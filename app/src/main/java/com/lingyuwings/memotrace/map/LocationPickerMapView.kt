@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -26,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,7 +39,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -56,7 +55,6 @@ import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 private const val PICKER_MIN_ZOOM = 2.0
 private const val PICKER_MAX_ZOOM = 18.0
@@ -78,7 +76,6 @@ internal fun OsmLocationPickerView(
     tileSource: FreeMapTileSource = FreeMapTileSource.Esri,
     googleTileSession: GoogleTileSession? = null,
 ) {
-    val context = LocalContext.current
     val density = LocalDensity.current.density
     val tileSizePx = DEFAULT_TILE_SIZE_PX * density.coerceIn(1f, 2.5f)
     val bgColor = MaterialTheme.colorScheme.surfaceContainerLowest
@@ -86,7 +83,6 @@ internal fun OsmLocationPickerView(
 
     var center by remember { mutableStateOf(targetWgs84) }
     var zoom by remember { mutableDoubleStateOf(initialZoom.coerceIn(PICKER_MIN_ZOOM, PICKER_MAX_ZOOM)) }
-    var tileVersion by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(moveNonce) {
         center = targetWgs84
@@ -138,25 +134,8 @@ internal fun OsmLocationPickerView(
             }
         }
 
-        LaunchedEffect(visibleTileKeys, onlineTilesEnabled, googleTileSession, tileSource) {
-            if (!onlineTilesEnabled) return@LaunchedEffect
-            for (key in visibleTileKeys) {
-                if (osmTileMemoryCache.get(key) != null || !osmInFlightTiles.add(key)) continue
-                val urlString = googleTileSession?.tileUrl(key.z, key.x, key.y)
-                    ?: tileSource.tileUrl(key.z, key.x, key.y)
-                launch {
-                    try {
-                        val loaded = loadOrFetchOsmTile(context, key, urlString)
-                        if (loaded != null) {
-                            osmTileMemoryCache.put(key, loaded)
-                            tileVersion++
-                        }
-                    } finally {
-                        osmInFlightTiles.remove(key)
-                    }
-                }
-            }
-        }
+        val tileVersion by rememberVisibleTiles(visibleTileKeys, onlineTilesEnabled, googleTileSession, tileSource)
+        val tileFilter = rememberStreetMapFilter(googleTileSession != null)
 
         Canvas(
             modifier = Modifier
@@ -214,6 +193,7 @@ internal fun OsmLocationPickerView(
                             image = bitmap.asImageBitmap(),
                             dstOffset = IntOffset(screenX, screenY),
                             dstSize = dstSize,
+                            colorFilter = tileFilter,
                         )
                     }
                 }
@@ -221,36 +201,29 @@ internal fun OsmLocationPickerView(
         }
 
         // Subtle clickable reference badges for existing trip place groups.
-        val badgeHalfWidthPx = (44.dp.value * density).roundToInt()
-        val badgeHeightPx = (28.dp.value * density).roundToInt()
+        val badgeHalfWidthPx = (48.dp.value * density).roundToInt()
+        val badgeHeightPx = (64.dp.value * density).roundToInt()
         for (group in groups) {
             val pos = toScreen(group.center)
             if (pos.x < -badgeHalfWidthPx || pos.x > widthPx + badgeHalfWidthPx ||
                 pos.y < -badgeHeightPx || pos.y > heightPx + badgeHeightPx
             ) continue
             val label = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
-            Box(
-                modifier = Modifier.offset {
-                    IntOffset(
-                        x = pos.x.roundToInt() - badgeHalfWidthPx,
-                        y = pos.y.roundToInt() - badgeHeightPx,
-                    )
-                },
-            ) {
+            Box(modifier = Modifier.mapAnchor(pos)) {
                 Surface(
                     onClick = { onSelectGroupReference(group) },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f),
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     shadowElevation = 2.dp,
-                    modifier = Modifier.widthIn(min = 32.dp, max = 96.dp),
+                    modifier = Modifier.widthIn(min = 48.dp, max = 96.dp).heightIn(min = 48.dp),
                 ) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.wrapContentSize().padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
             }

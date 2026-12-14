@@ -36,7 +36,19 @@ internal fun Wgs84.toAmapCoordinate(context: Context): LatLng =
         .coord(LatLng(latitude, longitude))
         .convert()
 
-internal fun Wgs84.toAmapRoutePoint(context: Context): RoutePoint {
-    val converted = toAmapCoordinate(context)
-    return RoutePoint(converted.latitude, converted.longitude)
+/** Called only for an opted-in AMap view. Convert once, after privacy and HTTPS initialization. */
+internal fun prepareAmapAnchors(
+    context: Context,
+    apiKey: String,
+    groups: List<PhotoPlaceGroup>,
+): Map<Wgs84, RoutePoint>? = try {
+    configureAmap(context, apiKey)
+    groups.associate { group ->
+        val converted = group.center.toAmapCoordinate(context)
+        group.center to RoutePoint(converted.latitude, converted.longitude)
+    }
+} catch (_: Exception) {
+    null
+} catch (_: LinkageError) {
+    null
 }

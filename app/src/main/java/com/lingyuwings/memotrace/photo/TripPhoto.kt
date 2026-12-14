@@ -9,6 +9,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import com.lingyuwings.memotrace.trip.Trip
 import kotlinx.coroutines.flow.Flow
 
@@ -48,6 +49,9 @@ data class TripPhoto(
 
     @get:Ignore
     val longitude: Double? get() = manualLongitude ?: originalLongitude
+
+    @get:Ignore
+    val isThumbnailOnly: Boolean get() = sourceUri.startsWith("restored:")
 
     @get:Ignore
     val captureOffsetKnown: Boolean
@@ -103,8 +107,11 @@ abstract class TripPhotoDao {
     @Query("SELECT COUNT(*) FROM trip_photos WHERE tripId = :tripId")
     abstract suspend fun count(tripId: Long): Int
 
-    @Query("SELECT * FROM trip_photos WHERE tripId = :tripId")
+    @Query("SELECT * FROM trip_photos WHERE tripId = :tripId ORDER BY id")
     abstract suspend fun findAllByTrip(tripId: Long): List<TripPhoto>
+
+    @Query("UPDATE OR IGNORE trip_photos SET sourceUri = :uri WHERE id = :id AND sourceUri = :previous")
+    abstract suspend fun reconnectOriginal(id: Long, previous: String, uri: String): Int
 
     @Query("SELECT * FROM trip_photos WHERE tripId = :tripId AND sourceUri = :uri")
     abstract suspend fun findByUri(tripId: Long, uri: String): TripPhoto?
@@ -144,7 +151,9 @@ abstract class TripPhotoDao {
         setPhotoLocations(tripId, listOf(photoId), latitude, longitude)
     }
 
-    suspend fun setPhotoLocations(tripId: Long, photoIds: List<Long>, latitude: Double, longitude: Double) {
+    // Bound SQLite parameter counts, while publishing each location edit as one map update.
+    @Transaction
+    open suspend fun setPhotoLocations(tripId: Long, photoIds: List<Long>, latitude: Double, longitude: Double) {
         require(latitude in -90.0..90.0 && longitude in -180.0..180.0)
         if (photoIds.isEmpty()) return
         for (chunk in photoIds.distinct().chunked(500)) {
@@ -161,6 +170,13 @@ abstract class TripPhotoDao {
     @Query("DELETE FROM trip_photos WHERE tripId = :tripId AND id IN (:photoIds)")
     abstract suspend fun deleteByIds(tripId: Long, photoIds: List<Long>): Int
 
+    @Transaction
+    open suspend fun clearLocationsByIds(tripId: Long, photoIds: List<Long>): Int {
+        var count = 0
+        for (chunk in photoIds.distinct().chunked(500)) count += clearLocations(tripId, chunk)
+        return count
+    }
+
     @Query(
         """
         UPDATE trip_photos
@@ -169,7 +185,7 @@ abstract class TripPhotoDao {
         WHERE tripId = :tripId AND id IN (:photoIds)
         """,
     )
-    abstract suspend fun clearLocationsByIds(tripId: Long, photoIds: List<Long>): Int
+    protected abstract suspend fun clearLocations(tripId: Long, photoIds: List<Long>): Int
 
     @Query(
         """

@@ -1,5 +1,6 @@
 package com.lingyuwings.memotrace.map
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
@@ -7,6 +8,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -66,9 +68,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.photo.photoThumbnailFile
+import com.lingyuwings.memotrace.ui.parsePhotoDate
+import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -93,10 +99,21 @@ internal fun TrailMapScreen(
     val online = rememberNetworkAvailable()
     val photosById = remember(photos) { photos.associateBy { it.id } }
     val photoNumbers = remember(photos) { photos.mapIndexed { index, photo -> photo.id to index + 1 }.toMap() }
-    val trail = remember(photos) {
-        buildPhotoTrail(photos.map { TrailPhoto(it.id, it.capturedAtMillis, Wgs84.from(it.latitude, it.longitude)) })
+    val days = remember(groups) {
+        groups.asSequence().flatMap { it.photos.asSequence() }
+            .filter { it.capturedAtMillis != null }.mapNotNull { parsePhotoDate(it.capturedAtText) }
+            .distinct().sorted().toList()
     }
+    var selectedDay by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeDay = remember(days, selectedDay, focusGroupKey) {
+        if (focusGroupKey != null || days.size < 2) null else days.firstOrNull { it.toString() == selectedDay }
+    }
+    LaunchedEffect(focusGroupKey) { if (focusGroupKey != null) selectedDay = null }
+    val trail = remember(photos, groups, activeDay) { buildTrailItinerary(photos, groups, activeDay) }
+    var reducedMotion by remember { mutableStateOf(!ValueAnimator.areAnimatorsEnabled()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reducedMotion = !ValueAnimator.areAnimatorsEnabled() }
     var markerPhotos by remember { mutableStateOf(emptyList<Long>()) }
+    var dismissedNotice by rememberSaveable { mutableIntStateOf(0) }
     var mapState by remember(mapProvider, onlineMapEnabled, apiKey, online) { mutableStateOf(MapLoadState.Loading) }
     var mapAttempt by remember { mutableIntStateOf(0) }
     var cameraCommand by remember { mutableStateOf<MapCameraCommand?>(null) }
@@ -106,8 +123,13 @@ internal fun TrailMapScreen(
         cameraCommand = MapCameraCommand(action, cameraCommandNonce)
     }
 
-    val hasLocations = groups.isNotEmpty()
-    val useAmap = AMAP_SDK_INCLUDED && hasLocations && onlineMapEnabled && mapProvider == MapProvider.Amap && apiKey.isNotBlank() && online
+    val hasLocations = trail.groups.isNotEmpty()
+    val requestAmap = AMAP_SDK_INCLUDED && hasLocations && onlineMapEnabled &&
+        mapProvider == MapProvider.Amap && apiKey.isNotBlank() && online
+    val amapAnchors = remember(requestAmap, apiKey, trail.groups, mapAttempt) {
+        if (requestAmap) prepareAmapAnchors(context, apiKey.trim(), trail.groups) else null
+    }
+    val useAmap = requestAmap && amapAnchors != null && mapState != MapLoadState.Failed
     val useGoogle = hasLocations && onlineMapEnabled && mapProvider == MapProvider.Google && apiKey.isNotBlank() && online
 
     val googleTileState by produceState<GoogleTileSessionState>(
@@ -124,81 +146,70 @@ internal fun TrailMapScreen(
     }
     val activeGoogleSession = (googleTileState as? GoogleTileSessionState.Ready)?.session
 
-    // Cross-group chronological curved segments; falls back to group-to-group order if timestamps are missing.
-    val displaySegments = remember(trail.segments, groups) {
-        val crossGroup = filterMapDisplaySegments(trail.segments, groups, emptySet())
-        if (crossGroup.isNotEmpty() || groups.size < 2) {
-            crossGroup
-        } else {
-            groups.zipWithNext().map { (a, b) ->
-                PhotoSegment(
-                    fromId = a.coverPhoto.id,
-                    from = a.center,
-                    toId = b.coverPhoto.id,
-                    to = b.center,
-                    distanceMeters = distanceBetween(a.center, b.center),
-                )
-            }
-        }
-    }
-
+    val displaySegments = trail.segments
     val defaultGroupFormat = stringResource(R.string.place_group_default_name, 0)
-    val playbackLegs = remember(displaySegments, groups, useAmap, defaultGroupFormat) {
-        val groupByPhotoId = buildMap {
-            groups.forEach { g -> g.photos.forEach { put(it.id, g) } }
-        }
+    val playbackLegs = remember(trail, useAmap, amapAnchors, defaultGroupFormat) {
         fun groupLabel(photoId: Long): String {
-            val g = groupByPhotoId[photoId]
+            val g = trail.groupByPhotoId[photoId]
             return g?.customName ?: g?.let { context.getString(R.string.place_group_default_name, it.index) }
                 ?: context.getString(R.string.amap_photo_number, photoNumbers[photoId] ?: 1)
         }
-        displaySegments.mapNotNull { seg ->
-            val pts = if (useAmap) {
-                buildCurvedArc(
-                    seg.from.toAmapRoutePoint(context),
-                    seg.to.toAmapRoutePoint(context),
-                    steps = 36,
-                    curvature = 0.14,
-                )
-            } else {
-                buildCurvedArc(
-                    RoutePoint(seg.from.latitude, seg.from.longitude),
-                    RoutePoint(seg.to.latitude, seg.to.longitude),
-                    steps = 36,
-                    curvature = 0.14,
-                )
-            }
-            if (pts.size < 2) null else PlaybackLeg(seg, pts, groupLabel(seg.fromId), groupLabel(seg.toId))
+        fun anchor(point: Wgs84) =
+            if (useAmap) checkNotNull(amapAnchors[point]) else RoutePoint(point.latitude, point.longitude)
+        displaySegments.map { seg ->
+            val pts = buildCurvedArc(anchor(seg.from), anchor(seg.to), steps = 36)
+            PlaybackLeg(seg, pts, groupLabel(seg.fromId), groupLabel(seg.toId))
         }
     }
 
     val playbackSchedule = remember(playbackLegs) { buildPlaybackSchedule(playbackLegs) }
-    var playbackOpen by remember { mutableStateOf(false) }
-    var playbackPlaying by remember { mutableStateOf(false) }
+    var playbackOpen by remember(displaySegments) { mutableStateOf(false) }
+    var playbackPlaying by remember(displaySegments) { mutableStateOf(false) }
+    var playbackSeeking by remember(displaySegments) { mutableStateOf(false) }
     var playbackSpeed by remember { mutableFloatStateOf(1f) }
-    var playbackElapsedMs by remember { mutableLongStateOf(0L) }
+    var playbackElapsedMs by remember(displaySegments) { mutableLongStateOf(0L) }
     val playbackTotalMs = playbackSchedule.totalDurationMs
 
-    LaunchedEffect(playbackLegs.map { it.segment.identity }, playbackTotalMs) {
+    fun stopPlayback() {
+        playbackSeeking = false
+        playbackPlaying = false
+        playbackOpen = false
+        playbackElapsedMs = 0L
+    }
+
+    fun togglePlayback() {
         if (playbackLegs.isEmpty()) {
-            playbackOpen = false
+            onShowMessage(context.getString(R.string.map_playback_need_two_places))
+            return
+        }
+        val starting = !playbackOpen || playbackElapsedMs >= playbackTotalMs
+        playbackOpen = true
+        playbackSeeking = false
+        if (starting) playbackElapsedMs = 0L
+        if (reducedMotion) {
             playbackPlaying = false
-            playbackElapsedMs = 0L
-        } else if (playbackElapsedMs > playbackTotalMs) {
-            playbackElapsedMs = 0L
+            if (!starting) playbackElapsedMs = playbackSchedule.nextStopMs(playbackElapsedMs)
+        } else {
+            playbackPlaying = starting || !playbackPlaying
         }
     }
 
-    LaunchedEffect(playbackPlaying, playbackSpeed, playbackTotalMs) {
-        if (!playbackPlaying || playbackTotalMs <= 0L) return@LaunchedEffect
+    BackHandler(enabled = playbackOpen) { stopPlayback() }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        playbackPlaying = false
+        playbackSeeking = false
+    }
+    LaunchedEffect(playbackPlaying, playbackSeeking, playbackSpeed, playbackSchedule) {
+        if (!playbackPlaying || playbackSeeking || playbackTotalMs <= 0L) return@LaunchedEffect
         var lastFrameNanos = withFrameNanos { it }
-        var elapsedExactMs = playbackElapsedMs.toDouble()
-        while (playbackPlaying) {
+        var remainderMs = 0.0
+        while (playbackPlaying && !playbackSeeking) {
             val nowNanos = withFrameNanos { it }
             val deltaMs = (((nowNanos - lastFrameNanos) / 1_000_000.0) * playbackSpeed).coerceIn(0.0, 120.0)
             lastFrameNanos = nowNanos
-            elapsedExactMs = (elapsedExactMs + deltaMs).coerceAtMost(playbackTotalMs.toDouble())
-            val next = elapsedExactMs.toLong().coerceAtMost(playbackTotalMs)
+            val advance = deltaMs + remainderMs
+            remainderMs = advance - advance.toLong()
+            val next = (playbackElapsedMs + advance.toLong()).coerceAtMost(playbackTotalMs)
             playbackElapsedMs = next
             if (next >= playbackTotalMs) {
                 playbackPlaying = false
@@ -206,9 +217,10 @@ internal fun TrailMapScreen(
         }
     }
 
-    val playbackFrame = remember(playbackOpen, playbackSchedule, playbackElapsedMs) {
+    val playbackFrame = remember(playbackOpen, playbackSchedule, playbackElapsedMs, playbackSeeking, reducedMotion) {
         if (playbackOpen && playbackSchedule.entries.isNotEmpty()) {
-            samplePlaybackFrame(playbackSchedule, playbackElapsedMs)
+            val sampled = samplePlaybackFrame(playbackSchedule, playbackElapsedMs)
+            if (playbackSeeking || reducedMotion) sampled?.copy(seeking = playbackSeeking, reducedMotion = reducedMotion) else sampled
         } else {
             null
         }
@@ -224,7 +236,7 @@ internal fun TrailMapScreen(
 
     Column(modifier.fillMaxSize()) {
         if (hasLocations) {
-            if (!useAmap) {
+            if (!playbackOpen && !requestAmap) {
                 val bannerText = when {
                     !onlineMapEnabled -> R.string.osm_banner_disabled
                     !online -> R.string.osm_banner_offline
@@ -237,12 +249,19 @@ internal fun TrailMapScreen(
                     !AMAP_SDK_INCLUDED -> R.string.osm_banner_esri
                     else -> R.string.osm_banner_no_key
                 }
-                if (bannerText != null) {
+                if (bannerText != null && dismissedNotice != bannerText) {
                     MapNoticeStrip(
                         message = bannerText,
                         action = R.string.amap_open_settings,
                         onAction = onOpenSettings,
+                        onDismiss = { dismissedNotice = bannerText },
                     )
+                }
+            }
+            if (!playbackOpen && days.size > 1) {
+                TrailDayFilter(days, activeDay) { day ->
+                    selectedDay = day?.toString()
+                    sendCameraCommand(MapCameraAction.FitAll)
                 }
             }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -250,33 +269,20 @@ internal fun TrailMapScreen(
                 val bottomRightDock: @Composable () -> Unit = {
                     MapBottomRightDock(
                         compact = compactDock,
-                        playbackPlaying = playbackPlaying,
-                        playbackFinished = playbackFrame?.finished == true,
+                        showPlayback = !playbackOpen,
                         onZoomIn = { sendCameraCommand(MapCameraAction.ZoomIn) },
                         onZoomOut = { sendCameraCommand(MapCameraAction.ZoomOut) },
                         onFitAll = { sendCameraCommand(MapCameraAction.FitAll) },
-                        onTogglePlayback = {
-                            if (playbackLegs.isEmpty()) {
-                                onShowMessage(context.getString(R.string.map_playback_need_two_places))
-                            } else if (!playbackOpen) {
-                                playbackOpen = true
-                                playbackElapsedMs = 0L
-                                playbackPlaying = true
-                            } else if (playbackFrame?.finished == true) {
-                                playbackElapsedMs = 0L
-                                playbackPlaying = true
-                            } else {
-                                playbackPlaying = !playbackPlaying
-                            }
-                        },
+                        onTogglePlayback = ::togglePlayback,
                     )
                 }
                 if (useAmap) {
                     key(apiKey, mapAttempt) {
                         AmapTrailView(
                             apiKey = apiKey.trim(),
-                            groups = groups,
-                            segments = displaySegments,
+                            groups = trail.groups,
+                            anchors = checkNotNull(amapAnchors),
+                            lines = playbackSchedule.lines,
                             onGroupClick = handleGroupClick,
                             onLoadState = { mapState = it },
                             playbackFrame = playbackFrame,
@@ -289,9 +295,9 @@ internal fun TrailMapScreen(
                     }
                 } else {
                     OsmTrailView(
-                        groups = groups,
-                        segments = displaySegments,
-                        onlineTilesEnabled = onlineMapEnabled && online,
+                        groups = trail.groups,
+                        lines = playbackSchedule.lines,
+                        onlineTilesEnabled = onlineMapEnabled && online && !requestAmap,
                         tileSource = mapProvider.effectiveFreeTileSource(),
                         googleTileSession = activeGoogleSession,
                         playbackFrame = playbackFrame,
@@ -315,24 +321,23 @@ internal fun TrailMapScreen(
                     frame = playbackFrame,
                     playing = playbackPlaying,
                     speed = playbackSpeed,
-                    onTogglePlay = {
-                        if (playbackFrame.finished) {
-                            playbackElapsedMs = 0L
-                            playbackPlaying = true
-                        } else {
-                            playbackPlaying = !playbackPlaying
-                        }
+                    group = trail.groupByPhotoId[playbackFrame.stationPhotoId],
+                    stationPhoto = photosById[playbackFrame.stationPhotoId],
+                    onTogglePlay = ::togglePlayback,
+                    onSeek = { fraction ->
+                        playbackSeeking = true
+                        playbackElapsedMs = (fraction.toDouble() * playbackTotalMs).roundToLong().coerceIn(0L, playbackTotalMs)
+                    },
+                    onSeekFinished = {
+                        playbackSeeking = false
+                        if (playbackElapsedMs >= playbackTotalMs) playbackPlaying = false
                     },
                     onToggleSpeed = { playbackSpeed = if (playbackSpeed < 1.5f) 2f else 1f },
-                    onStop = {
-                        playbackPlaying = false
-                        playbackOpen = false
-                        playbackElapsedMs = 0L
-                    },
+                    onStop = ::stopPlayback,
                 )
             }
-            if (useAmap) {
-                when (mapState) {
+            if (requestAmap && !playbackOpen) {
+                when (if (amapAnchors == null) MapLoadState.Failed else mapState) {
                     MapLoadState.Loading -> {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                         Text(
@@ -344,13 +349,16 @@ internal fun TrailMapScreen(
                     MapLoadState.Failed -> MapMessage(
                         R.string.amap_failed_map,
                         R.string.amap_retry_map,
-                        { mapAttempt++ },
+                        {
+                            mapState = MapLoadState.Loading
+                            mapAttempt++
+                        },
                         onOpenTimeline,
                     )
                     MapLoadState.Ready -> Unit
                 }
             }
-            ExcludedPhotos(trail.excludedCount, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            if (!playbackOpen) ExcludedPhotos(trail.excludedCount, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         } else {
             MapMessage(
                 R.string.amap_empty_points,
@@ -434,7 +442,7 @@ private fun ExcludedPhotos(count: Int, modifier: Modifier) {
 }
 
 @Composable
-private fun MapNoticeStrip(message: Int, action: Int, onAction: () -> Unit) {
+private fun MapNoticeStrip(message: Int, action: Int, onAction: () -> Unit, onDismiss: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
@@ -444,11 +452,16 @@ private fun MapNoticeStrip(message: Int, action: Int, onAction: () -> Unit) {
             Text(
                 stringResource(message),
                 style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onAction) {
-                Text(stringResource(action))
+            IconButton(onClick = onAction) {
+                Icon(painterResource(R.drawable.ic_home_settings_outlined), contentDescription = stringResource(action))
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.map_dismiss_notice))
             }
         }
     }
@@ -479,23 +492,14 @@ private fun MapMessage(
 @Composable
 private fun MapBottomRightDock(
     compact: Boolean = false,
-    playbackPlaying: Boolean,
-    playbackFinished: Boolean,
+    showPlayback: Boolean,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     onFitAll: () -> Unit,
     onTogglePlayback: () -> Unit,
 ) {
-    val playIconRes = when {
-        playbackPlaying -> R.drawable.ic_pause
-        playbackFinished -> R.drawable.ic_replay
-        else -> R.drawable.ic_play
-    }
-    val playLabelRes = when {
-        playbackPlaying -> R.string.map_playback_pause
-        playbackFinished -> R.string.map_playback_replay
-        else -> R.string.map_playback_play
-    }
+    val playIconRes = R.drawable.ic_play
+    val playLabelRes = R.string.map_playback_play
     if (compact) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -517,7 +521,7 @@ private fun MapBottomRightDock(
                 description = stringResource(R.string.map_fit_bounds),
                 onClick = onFitAll,
             )
-            MapDockActionPill(
+            if (showPlayback) MapDockActionPill(
                 iconRes = playIconRes,
                 label = stringResource(playLabelRes),
                 highlighted = true,
@@ -567,7 +571,7 @@ private fun MapBottomRightDock(
             description = stringResource(R.string.map_fit_bounds),
             onClick = onFitAll,
         )
-        MapDockActionPill(
+        if (showPlayback) MapDockActionPill(
             iconRes = playIconRes,
             label = stringResource(playLabelRes),
             highlighted = true,
@@ -606,80 +610,6 @@ private fun MapDockActionPill(
         ) {
             Icon(painterResource(iconRes), contentDescription = null)
             Text(label, style = MaterialTheme.typography.labelLarge)
-        }
-    }
-}
-
-@Composable
-private fun PlaybackHudBar(
-    frame: TrailPlaybackFrame,
-    playing: Boolean,
-    speed: Float,
-    onTogglePlay: () -> Unit,
-    onToggleSpeed: () -> Unit,
-    onStop: () -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                IconButton(onClick = onTogglePlay) {
-                    val iconRes = when {
-                        playing -> R.drawable.ic_pause
-                        frame.finished -> R.drawable.ic_replay
-                        else -> R.drawable.ic_play
-                    }
-                    val descRes = when {
-                        playing -> R.string.map_playback_pause
-                        frame.finished -> R.string.map_playback_replay
-                        else -> R.string.map_playback_play
-                    }
-                    Icon(painterResource(iconRes), contentDescription = stringResource(descRes))
-                }
-                Text(
-                    text = if (frame.finished) {
-                        stringResource(R.string.map_playback_finished, frame.totalLegs)
-                    } else {
-                        stringResource(
-                            R.string.map_playback_leg_status,
-                            frame.fromLabel,
-                            frame.toLabel,
-                            frame.currentLegIndex + 1,
-                            frame.totalLegs,
-                        )
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onToggleSpeed) {
-                    Text(
-                        stringResource(
-                            if (speed < 1.5f) R.string.map_playback_speed_1x else R.string.map_playback_speed_2x,
-                        ),
-                    )
-                }
-                IconButton(onClick = onStop) {
-                    Icon(
-                        painterResource(R.drawable.ic_close),
-                        contentDescription = stringResource(R.string.map_playback_stop),
-                    )
-                }
-            }
-            LinearProgressIndicator(
-                progress = { frame.overallProgress },
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }

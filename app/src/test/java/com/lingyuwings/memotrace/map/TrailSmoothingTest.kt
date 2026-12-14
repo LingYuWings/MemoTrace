@@ -8,6 +8,60 @@ import org.junit.Test
 
 class TrailSmoothingTest {
     @Test
+    fun enteringAndLeavingOneStopWithDifferentPhotosUsesTheSameMarkerAndPlaybackPoint() {
+        val photos = listOf(
+            samplePhoto(1, 10, 0.0, 0.0),
+            samplePhoto(2, 20, 0.0, 0.01),
+            samplePhoto(3, 30, 0.0, 0.011),
+            samplePhoto(4, 40, 0.0, 0.02),
+            samplePhoto(5, 50, 0.0, 0.01),
+            samplePhoto(6, 60, 0.0, 0.0),
+        )
+        val groups = buildPhotoPlaceGroups(photos)
+        val trail = buildPhotoTrail(photos.reversed().map {
+            TrailPhoto(it.id, it.capturedAtMillis, Wgs84.from(it.latitude, it.longitude))
+        })
+        val segments = filterMapDisplaySegments(trail.segments, groups, emptySet())
+        assertEquals(4, segments.size)
+        assertTrue(segments.zipWithNext().all { (a, b) -> a.to == b.from })
+        assertTrue(segments[0].to == groups[1].center && segments[2].to == groups[1].center)
+        assertTrue(segments.all { it.distanceMeters == distanceBetween(it.from, it.to) })
+        val legs = segments.map { segment ->
+            PlaybackLeg(
+                segment,
+                buildCurvedArc(
+                    RoutePoint(segment.from.latitude, segment.from.longitude),
+                    RoutePoint(segment.to.latitude, segment.to.longitude),
+                ),
+                "", "",
+            )
+        }
+        val schedule = buildPlaybackSchedule(legs)
+        for (entry in schedule.entries.dropLast(1)) {
+            val arrived = samplePlaybackFrame(schedule, entry.endMs - 1)!!
+            val departing = samplePlaybackFrame(schedule, entry.endMs)!!
+            assertTrue(arrived.headPoint == departing.headPoint)
+            assertTrue(departing.completedLines.last().last() == departing.activeLine.first())
+        }
+    }
+
+    @Test
+    fun dateLineCrossingsUseTheShortArcForDrawingPlaybackAndCamera() {
+        val start = RoutePoint(0.0, 179.0)
+        val end = RoutePoint(0.0, -179.0)
+        val arc = buildCurvedArc(start, end)
+        assertTrue(arc.all { kotlin.math.abs(it.longitude) >= 179.0 })
+        assertTrue(kotlin.math.abs(slicePolyline(listOf(start, end), 0.5f).last().longitude) > 179.9)
+        val points = listOf(Wgs84(0.0, start.longitude), Wgs84(0.0, end.longitude))
+        val fit = computeFitCamera(points, 1080.0, 720.0)
+        assertTrue(kotlin.math.abs(fit.center.longitude) > 179.9)
+        val camera = stepPlaybackCamera(
+            PlaybackCameraState(0.0, start.longitude, 7.0), end, start, 7.0, 0.05, 1080.0, 256.0,
+        )
+        assertTrue(camera.longitude > start.longitude)
+    }
+
+    @Test
     fun filtersIntraGroupZigzagsWhileKeepingInterGroupAndPlannedSegments() {
         val photos = listOf(
             samplePhoto(1, 1_000L, 30.25900, 120.14800),
