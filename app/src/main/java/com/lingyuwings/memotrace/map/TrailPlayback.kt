@@ -2,7 +2,6 @@ package com.lingyuwings.memotrace.map
 
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToLong
@@ -10,9 +9,9 @@ import kotlin.math.roundToLong
 internal const val MIN_LEG_DURATION_MS = 650L
 internal const val MAX_LEG_DURATION_MS = 5_200L
 private const val SCALED_MIN_LEG_DURATION_MS = 500L
-private const val MIN_PAUSE_BETWEEN_LEGS_MS = 180L
-private const val MAX_PAUSE_BETWEEN_LEGS_MS = 380L
-private const val SCALED_MIN_PAUSE_MS = 120L
+private const val MIN_PAUSE_BETWEEN_LEGS_MS = 700L
+private const val MAX_PAUSE_BETWEEN_LEGS_MS = 1_100L
+private const val SCALED_MIN_PAUSE_MS = 420L
 private const val MAX_TOTAL_PLAYBACK_MS = 40_000L
 private const val EARTH_CIRCUMFERENCE_METERS = 40_075_016.686
 
@@ -21,7 +20,9 @@ internal data class PlaybackLeg(
     val points: List<RoutePoint>,
     val fromLabel: String,
     val toLabel: String,
-)
+) {
+    val path = MeasuredPolyline(points)
+}
 
 internal data class ScheduledPlaybackLeg(
     val leg: PlaybackLeg,
@@ -36,7 +37,26 @@ internal data class ScheduledPlaybackLeg(
 internal data class PlaybackSchedule(
     val entries: List<ScheduledPlaybackLeg>,
     val totalDurationMs: Long,
-)
+) {
+    val lines = entries.map { it.leg.points }
+    // subList is a view. Reusing the same view also avoids a deep list comparison on every frame.
+    val completedBefore = entries.indices.map { lines.subList(0, it) }
+
+    fun nextStopMs(elapsedMs: Long): Long {
+        if (entries.isEmpty() || elapsedMs >= totalDurationMs) return 0L
+        val index = legIndexAt(elapsedMs.coerceAtLeast(0L))
+        val current = entries[index]
+        val arrival = current.startMs + current.travelDurationMs
+        if (elapsedMs < arrival) return arrival
+        val next = entries.getOrNull(index + 1) ?: return totalDurationMs
+        return next.startMs + next.travelDurationMs
+    }
+
+    fun legIndexAt(elapsedMs: Long): Int {
+        val found = entries.binarySearchBy(elapsedMs) { it.startMs }
+        return if (found >= 0) found else -found - 2
+    }
+}
 
 internal data class TrailPlaybackFrame(
     val completedLines: List<List<RoutePoint>>,
@@ -52,7 +72,14 @@ internal data class TrailPlaybackFrame(
     val fromLabel: String,
     val toLabel: String,
     val finished: Boolean,
-)
+    val stationPhotoId: Long,
+    val atStop: Boolean,
+    val seeking: Boolean = false,
+    val reducedMotion: Boolean = false,
+) {
+    fun isSeekFrom(previousMs: Long): Boolean =
+        reducedMotion || seeking || (previousMs >= 0 && (elapsedMs < previousMs || elapsedMs - previousMs > 120L))
+}
 
 internal data class PlaybackCameraState(
     val latitude: Double,
@@ -73,19 +100,34 @@ internal fun easeInOutCubic(t: Float): Float {
     }
 }
 
-/**
- * Computes the geodesic length of a polyline in meters by summing Haversine distances
- * across consecutive vertices.
- */
-internal fun computePolylineDistanceMeters(points: List<RoutePoint>): Double {
-    if (points.size < 2) return 0.0
-    var total = 0.0
-    for (i in 1 until points.size) {
+/** Compute distances only once per path, then seek by distance without walking previous legs. */
+internal class MeasuredPolyline(private val points: List<RoutePoint>) {
+    private val cumulative = DoubleArray(points.size).also { lengths ->
+        for (i in 1 until points.size) {
+            val a = points[i - 1]
+            val b = points[i]
+            lengths[i] = lengths[i - 1] + distanceBetween(
+                Wgs84(a.latitude, a.longitude), Wgs84(b.latitude, b.longitude),
+            )
+        }
+    }
+    val lengthMeters = cumulative.lastOrNull() ?: 0.0
+
+    fun prefix(fraction: Float): List<RoutePoint> {
+        if (points.size <= 1 || fraction >= 1f) return points
+        if (fraction <= 0f || lengthMeters == 0.0) return listOf(points.first())
+        val target = lengthMeters * fraction
+        val found = cumulative.binarySearch(target)
+        if (found >= 0) return points.subList(0, found + 1)
+        val i = -found - 1
+        val t = (target - cumulative[i - 1]) / (cumulative[i] - cumulative[i - 1])
         val a = points[i - 1]
         val b = points[i]
-        total += distanceBetween(Wgs84(a.latitude, a.longitude), Wgs84(b.latitude, b.longitude))
+        return points.subList(0, i) + RoutePoint(
+            latitude = a.latitude + (b.latitude - a.latitude) * t,
+            longitude = interpolateLongitude(a.longitude, b.longitude, t),
+        )
     }
-    return total
 }
 
 /**
@@ -101,7 +143,7 @@ internal fun legTravelDurationMs(distanceMeters: Double): Long {
 
 internal fun legPauseDurationMs(distanceMeters: Double): Long {
     val km = (distanceMeters / 1_000.0).coerceAtLeast(0.0)
-    val raw = (180.0 + 26.0 * ln(1.0 + km * 1.8)).roundToLong()
+    val raw = (700.0 + 50.0 * ln(1.0 + km * 1.8)).roundToLong()
     return raw.coerceIn(MIN_PAUSE_BETWEEN_LEGS_MS, MAX_PAUSE_BETWEEN_LEGS_MS)
 }
 
@@ -114,7 +156,7 @@ internal fun buildPlaybackSchedule(legs: List<PlaybackLeg>): PlaybackSchedule {
     if (legs.isEmpty()) return PlaybackSchedule(emptyList(), 0L)
 
     val distances = legs.map { leg ->
-        val polyMeters = computePolylineDistanceMeters(leg.points)
+        val polyMeters = leg.path.lengthMeters
         if (polyMeters > 0.0) polyMeters else leg.segment.distanceMeters.coerceAtLeast(0.0)
     }
     val rawTravels = distances.map(::legTravelDurationMs)
@@ -148,7 +190,7 @@ internal fun buildPlaybackSchedule(legs: List<PlaybackLeg>): PlaybackSchedule {
         ScheduledPlaybackLeg(
             leg = leg,
             distanceMeters = distances[index],
-            midpoint = computePolylineMidpoint(leg.points),
+            midpoint = leg.path.prefix(0.5f).lastOrNull() ?: RoutePoint(0.0, 0.0),
             startMs = start,
             travelDurationMs = travel,
             pauseDurationMs = pause,
@@ -168,7 +210,7 @@ internal fun buildFixedPlaybackSchedule(
     val safePause = pauseBetweenLegsMs.coerceAtLeast(0L)
     var cursor = 0L
     val entries = legs.mapIndexed { index, leg ->
-        val polyMeters = computePolylineDistanceMeters(leg.points)
+        val polyMeters = leg.path.lengthMeters
         val dist = if (polyMeters > 0.0) polyMeters else leg.segment.distanceMeters.coerceAtLeast(0.0)
         val pause = if (index == legs.lastIndex) 0L else safePause
         val start = cursor
@@ -177,7 +219,7 @@ internal fun buildFixedPlaybackSchedule(
         ScheduledPlaybackLeg(
             leg = leg,
             distanceMeters = dist,
-            midpoint = computePolylineMidpoint(leg.points),
+            midpoint = leg.path.prefix(0.5f).lastOrNull() ?: RoutePoint(0.0, 0.0),
             startMs = start,
             travelDurationMs = safeTravel,
             pauseDurationMs = pause,
@@ -191,49 +233,8 @@ internal fun buildFixedPlaybackSchedule(
  * Returns the prefix of [points] covering [fraction] (0..1) of the polyline's total
  * latitude-corrected arc length, linearly interpolating the leading tip for jitter-free animation.
  */
-internal fun slicePolyline(points: List<RoutePoint>, fraction: Float): List<RoutePoint> {
-    if (points.isEmpty()) return emptyList()
-    if (points.size == 1) return points
-    val clamped = fraction.coerceIn(0f, 1f)
-    if (clamped <= 0f) return listOf(points.first())
-    if (clamped >= 1f) return points
-
-    val cumulative = DoubleArray(points.size)
-    var total = 0.0
-    for (i in 1 until points.size) {
-        val prev = points[i - 1]
-        val curr = points[i]
-        val avgLatRad = Math.toRadians((prev.latitude + curr.latitude) * 0.5)
-        val dx = (curr.longitude - prev.longitude) * cos(avgLatRad).coerceAtLeast(0.05)
-        val dy = curr.latitude - prev.latitude
-        total += hypot(dx, dy)
-        cumulative[i] = total
-    }
-    if (total <= 1e-12) return listOf(points.first(), points.last())
-
-    val target = total * clamped.toDouble()
-    val result = ArrayList<RoutePoint>(points.size)
-    result.add(points.first())
-    for (i in 1 until points.size) {
-        if (cumulative[i] < target) {
-            result.add(points[i])
-        } else {
-            val segStart = cumulative[i - 1]
-            val segLen = cumulative[i] - segStart
-            val localT = if (segLen > 1e-12) ((target - segStart) / segLen).coerceIn(0.0, 1.0) else 1.0
-            val a = points[i - 1]
-            val b = points[i]
-            result.add(
-                RoutePoint(
-                    latitude = a.latitude + (b.latitude - a.latitude) * localT,
-                    longitude = a.longitude + (b.longitude - a.longitude) * localT,
-                ),
-            )
-            break
-        }
-    }
-    return result
-}
+internal fun slicePolyline(points: List<RoutePoint>, fraction: Float): List<RoutePoint> =
+    MeasuredPolyline(points).prefix(fraction)
 
 internal fun samplePlaybackFrame(
     schedule: PlaybackSchedule,
@@ -246,7 +247,7 @@ internal fun samplePlaybackFrame(
     if (clampedElapsed >= totalMs) {
         val last = entries.last()
         return TrailPlaybackFrame(
-            completedLines = entries.map { it.leg.points },
+            completedLines = schedule.lines,
             activeLine = emptyList(),
             headPoint = last.leg.points.lastOrNull(),
             legMidpoint = last.midpoint,
@@ -259,18 +260,19 @@ internal fun samplePlaybackFrame(
             fromLabel = last.leg.fromLabel,
             toLabel = last.leg.toLabel,
             finished = true,
+            stationPhotoId = last.leg.segment.toId,
+            atStop = true,
         )
     }
 
-    var legIndex = entries.indexOfFirst { clampedElapsed < it.endMs }
-    if (legIndex < 0) legIndex = entries.lastIndex
+    val legIndex = schedule.legIndexAt(clampedElapsed)
     val scheduled = entries[legIndex]
     val localMs = (clampedElapsed - scheduled.startMs).coerceAtLeast(0L)
     val rawT = (localMs.toFloat() / scheduled.travelDurationMs.toFloat()).coerceIn(0f, 1f)
     val easedT = easeInOutCubic(rawT)
 
-    val completed = entries.take(legIndex).map { it.leg.points }
-    val activeLine = slicePolyline(scheduled.leg.points, easedT)
+    val completed = schedule.completedBefore[legIndex]
+    val activeLine = scheduled.leg.path.prefix(easedT)
 
     return TrailPlaybackFrame(
         completedLines = completed,
@@ -286,6 +288,8 @@ internal fun samplePlaybackFrame(
         fromLabel = scheduled.leg.fromLabel,
         toLabel = scheduled.leg.toLabel,
         finished = false,
+        stationPhotoId = if (rawT < 0.5f) scheduled.leg.segment.fromId else scheduled.leg.segment.toId,
+        atStop = localMs == 0L || localMs >= scheduled.travelDurationMs,
     )
 }
 
@@ -343,7 +347,7 @@ internal fun stepPlaybackCamera(
 ): PlaybackCameraState {
     val mid = legMidpoint ?: head
     val focusLat = head.latitude * 0.68 + mid.latitude * 0.32
-    val focusLon = head.longitude * 0.68 + mid.longitude * 0.32
+    val focusLon = interpolateLongitude(head.longitude, mid.longitude, 0.32)
 
     val zoomingOut = targetZoom < current.zoom - 0.30
     val lambdaZoom = if (zoomingOut) 3.0 else 1.8
@@ -370,23 +374,7 @@ internal fun stepPlaybackCamera(
 
     return PlaybackCameraState(
         latitude = current.latitude + (focusLat - current.latitude) * posAlpha,
-        longitude = current.longitude + (focusLon - current.longitude) * posAlpha,
+        longitude = interpolateLongitude(current.longitude, focusLon, posAlpha),
         zoom = current.zoom + (targetZoom - current.zoom) * zoomAlpha,
     )
-}
-
-private fun computePolylineMidpoint(points: List<RoutePoint>): RoutePoint {
-    if (points.isEmpty()) return RoutePoint(0.0, 0.0)
-    if (points.size == 1) return points.first()
-    var minLat = Double.POSITIVE_INFINITY
-    var maxLat = Double.NEGATIVE_INFINITY
-    var minLon = Double.POSITIVE_INFINITY
-    var maxLon = Double.NEGATIVE_INFINITY
-    for (p in points) {
-        if (p.latitude < minLat) minLat = p.latitude
-        if (p.latitude > maxLat) maxLat = p.latitude
-        if (p.longitude < minLon) minLon = p.longitude
-        if (p.longitude > maxLon) maxLon = p.longitude
-    }
-    return RoutePoint((minLat + maxLat) * 0.5, (minLon + maxLon) * 0.5)
 }

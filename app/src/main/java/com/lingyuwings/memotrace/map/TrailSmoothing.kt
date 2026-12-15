@@ -17,17 +17,34 @@ internal fun filterMapDisplaySegments(
     val groupByPhotoId = buildMap {
         for (group in groups) {
             for (photo in group.photos) {
-                put(photo.id, group.key)
+                put(photo.id, group)
             }
         }
     }
-    return segments.filter { segment ->
-        if (segment in plannedSegments) return@filter true
+    return segments.mapNotNull { segment ->
+        if (segment in plannedSegments) return@mapNotNull segment
         val fromGroup = groupByPhotoId[segment.fromId]
         val toGroup = groupByPhotoId[segment.toId]
-        fromGroup == null || toGroup == null || fromGroup != toGroup
+        if (fromGroup != null && fromGroup.key == toGroup?.key) return@mapNotNull null
+        // Consecutive legs often arrive and depart via different photos at the same stop.
+        // Keep the photo IDs for chronology, but join both ends at the visible marker.
+        val from = fromGroup?.center ?: segment.from
+        val to = toGroup?.center ?: segment.to
+        if (from == to) null else segment.copy(from = from, to = to, distanceMeters = distanceBetween(from, to))
     }
 }
+
+internal fun wrapLongitude(degrees: Double): Double {
+    val value = degrees % 360.0
+    return when {
+        value > 180.0 -> value - 360.0
+        value < -180.0 -> value + 360.0
+        else -> value
+    }
+}
+
+internal fun interpolateLongitude(from: Double, to: Double, fraction: Double): Double =
+    wrapLongitude(from + wrapLongitude(to - from) * fraction)
 
 /**
  * Generates a gentle quadratic Bezier arc between [from] and [to] in coordinate space so
@@ -41,22 +58,24 @@ internal fun buildCurvedArc(
 ): List<RoutePoint> {
     if (from == to || steps < 2) return listOf(from, to)
     val dLat = to.latitude - from.latitude
-    val dLon = to.longitude - from.longitude
+    val dLon = wrapLongitude(to.longitude - from.longitude)
     val chord = hypot(dLat, dLon)
     if (chord <= 1e-7) return listOf(from, to)
 
     val midLat = (from.latitude + to.latitude) / 2.0
-    val midLon = (from.longitude + to.longitude) / 2.0
+    val midLon = from.longitude + dLon / 2.0
     // Perpendicular normal bowed consistently to the left of travel direction.
     val ctrlLat = (midLat - dLon * curvature).coerceIn(-85.0, 85.0)
-    val ctrlLon = (midLon + dLat * curvature).coerceIn(-180.0, 180.0)
+    val ctrlLon = midLon + dLat * curvature
 
     return List(steps + 1) { i ->
+        if (i == 0) return@List from
+        if (i == steps) return@List to
         val t = i.toDouble() / steps.toDouble()
         val u = 1.0 - t
         val lat = u * u * from.latitude + 2.0 * u * t * ctrlLat + t * t * to.latitude
-        val lon = u * u * from.longitude + 2.0 * u * t * ctrlLon + t * t * to.longitude
-        RoutePoint(lat.coerceIn(-85.0, 85.0), lon.coerceIn(-180.0, 180.0))
+        val lon = u * u * from.longitude + 2.0 * u * t * ctrlLon + t * t * (from.longitude + dLon)
+        RoutePoint(lat, wrapLongitude(lon))
     }
 }
 

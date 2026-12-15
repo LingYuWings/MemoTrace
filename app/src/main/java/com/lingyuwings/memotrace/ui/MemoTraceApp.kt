@@ -164,6 +164,7 @@ fun MemoTraceApp(
                 photos = photos,
                 groupLabels = groupLabels,
                 importState = imports[id],
+                onCancelImport = { model.cancelImport(id) },
                 onlineMapEnabled = onlineMapEnabled,
                 mapProvider = mapProvider,
                 userApiKeys = userApiKeys,
@@ -212,6 +213,7 @@ fun MemoTraceApp(
         }
         composable("settings") {
             SettingsScreen(
+                model = model,
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange,
                 onlineMapEnabled = onlineMapEnabled,

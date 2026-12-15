@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -249,16 +250,18 @@ private fun ZoomablePhotoPage(
     onSwipeUpForInfo: () -> Unit,
 ) {
     val context = LocalContext.current
-    val highRes by produceState(
-        initialValue = viewerBitmapCache.get(photo.id)?.asImageBitmap(),
-        photo.id,
-        photo.sourceUri,
-    ) {
-        if (value == null) {
-            val decoded = decodePhotoViewerBitmap(context, photo.sourceUri)
-            if (decoded != null) {
-                viewerBitmapCache.put(photo.id, decoded)
-                value = decoded.asImageBitmap()
+    val highRes by key(photo.id, photo.sourceUri) {
+        produceState(
+            initialValue = viewerBitmapCache.get(photo.id)?.asImageBitmap(),
+            photo.id,
+            photo.sourceUri,
+        ) {
+            if (value == null && !photo.isThumbnailOnly) {
+                val decoded = decodePhotoViewerBitmap(context, photo.sourceUri)
+                if (decoded != null) {
+                    viewerBitmapCache.put(photo.id, decoded)
+                    value = decoded.asImageBitmap()
+                }
             }
         }
     }
@@ -540,8 +543,10 @@ private fun PhotoInfoSheetContent(
     onClearLocation: (() -> Unit)?,
 ) {
     val context = LocalContext.current
-    val infoState by produceState<PhotoDetailedInfo?>(initialValue = null, photo.id, photo.sourceUri) {
-        value = loadPhotoDetailedInfo(context, photo)
+    val infoState by key(photo.id, photo.sourceUri) {
+        produceState<PhotoDetailedInfo?>(initialValue = null, photo.id, photo.sourceUri) {
+            if (!photo.isThumbnailOnly) value = loadPhotoDetailedInfo(context, photo)
+        }
     }
 
     val date = remember(photo.capturedAtText) { parsePhotoDate(photo.capturedAtText) }
@@ -597,7 +602,13 @@ private fun PhotoInfoSheetContent(
 
         // 2. File & Camera EXIF section
         val info = infoState
-        if (info == null) {
+        if (photo.isThumbnailOnly) {
+            InfoSectionRow(
+                iconRes = R.drawable.ic_photo,
+                title = stringResource(R.string.backup_photo_thumbnail),
+                subtitle = stringResource(R.string.backup_photo_reconnect),
+            )
+        } else if (info == null) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = stringResource(R.string.photo_info_loading),

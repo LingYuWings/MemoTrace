@@ -7,6 +7,7 @@ material3 = "1.4.0"
 navigation = "2.8.9"
 lifecycle = "2.8.7"
 room = "2.7.2"
+gson = "2.11.0"
 exif = "1.4.1"
 # AMap discontinued the standalone `com.amap.api:3dmap` artifact at 10.0.600 (2024-03, pre-Android 15 16KB pages).
 # `3dmap-location-search` is AMap's only actively maintained Maven Central 3D Map release and ships 16KB-aligned
@@ -14,6 +15,7 @@ exif = "1.4.1"
 # search/location bytecode is stripped by R8 in release builds, and `-PenableAmap=false` omits AMap completely.
 amap = "11.3.100_loc11.3.101_sea9.8.1"
 junit = "4.13.2"
+robolectric = "4.14.1"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
@@ -23,9 +25,11 @@ androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-ru
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 androidx-exif = { module = "androidx.exifinterface:exifinterface", version.ref = "exif" }
 amap-android = { module = "com.amap.api:3dmap-location-search", version.ref = "amap" }
 junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

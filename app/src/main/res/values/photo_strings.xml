@@ -2,18 +2,15 @@
     <string name="photo_add">添加照片</string>
     <string name="photo_open_files">从文件选择原图</string>
     <string name="photo_picker_missing">此设备没有可用的照片或文件选择器</string>
-    <string name="photo_choose_trip">选择要添加照片的旅行</string>
     <string name="photo_empty_description">添加旅途中的照片，按拍摄时间回看行程。</string>
     <string name="photo_date_unknown">时间未知</string>
     <string name="photo_zone_unknown">时区未知</string>
     <string name="photo_coordinates">%1$.5f, %2$.5f</string>
     <string name="photo_day_count">%d 张</string>
-    <string name="photo_location_badge_missing">缺地点</string>
     <string name="photo_location_unknown">未读取到位置</string>
     <string name="photo_tile_description_located">照片，%1$s，已有地点</string>
     <string name="photo_tile_description_unlocated">照片，%1$s，未读取到位置</string>
     <string name="photo_detail_open">查看照片详情</string>
-    <string name="photo_detail_close">关闭</string>
     <string name="photo_viewer_info">信息</string>
     <string name="photo_viewer_location">地点</string>
     <string name="photo_viewer_clear_location">清除定位</string>
@@ -21,10 +18,8 @@
     <string name="photo_viewer_counter">%1$d / %2$d</string>
     <string name="photo_info_title">详细信息</string>
     <string name="photo_info_loading">正在读取照片信息…</string>
-    <string name="photo_info_time_section">拍摄时间</string>
     <string name="photo_info_time_exif">来自照片 EXIF 拍摄时间</string>
     <string name="photo_info_time_media">来自系统媒体时间</string>
-    <string name="photo_info_file_section">照片详情</string>
     <string name="photo_info_file_fallback">本机照片（仅展示缩略图缓存）</string>
     <string name="photo_info_camera_section">拍摄设备与参数</string>
     <string name="photo_info_location_section">拍摄地点</string>
@@ -43,7 +38,6 @@
     <string name="photo_clear_location_confirm_title">清除定位信息</string>
     <string name="photo_clear_location_confirm_single">清除这张照片的坐标信息？照片仍会保留在相册中，但不再显示在地图上。</string>
     <string name="photo_clear_location_confirm_multiple">清除选中的 %1$d 张照片的坐标信息？照片仍会保留在相册中，但不再显示在地图上。</string>
-    <string name="photo_manage">管理</string>
     <string name="photo_manage_done">完成</string>
     <string name="photo_select_all">全选</string>
     <string name="photo_deselect_all">取消全选</string>
@@ -70,13 +64,16 @@
     <string name="photo_wgs84">请输入 WGS84 经纬度</string>
     <string name="photo_location_save_failed">地点保存失败，请重试</string>
     <string name="photo_importing">正在导入照片</string>
+    <string name="photo_import_cancel">取消导入</string>
+    <string name="photo_import_stopping">正在停止导入…</string>
+    <string name="photo_import_cancelled">已取消导入。已保存的照片会保留，重新导入时将跳过重复照片。</string>
+    <string name="photo_import_reconnected">已重新关联 %1$d 张原图</string>
     <string name="photo_importing_progress">正在导入照片 %1$d / %2$d</string>
     <string name="photo_import_summary">已添加 %1$d 张 · 跳过 %2$d 张 · 失败 %3$d 张</string>
     <string name="photo_import_failed">导入暂未完成，请重试</string>
     <string name="photo_import_unsupported">不支持的图片 %d 张</string>
     <string name="photo_import_unreadable">无法读取 %d 张</string>
     <string name="photo_import_save_failed">无法保存 %d 张</string>
-    <string name="photo_import_over_limit">超出旅行容量 %d 张</string>
     <string name="photo_import_location_restricted">%d 张未读到位置，可能被系统隐藏。授予相册与照片位置权限后从相册重新添加，或手动补填。</string>
 
     <string name="album_title">选择照片</string>
@@ -94,8 +91,6 @@
     <string name="album_add_count">添加 %d 张</string>
     <string name="album_loading">正在读取相册</string>
     <string name="album_empty">相册中没有可导入的 JPEG、HEIC 或 PNG 照片</string>
-    <string name="album_limit">这趟旅行最多还能添加 %d 张</string>
-    <string name="album_full">这趟旅行的照片已达上限</string>
     <string name="album_permission_title">允许访问相册</string>
     <string name="album_permission_description">迹忆需要读取相册中的原图，才能拿到照片里的拍摄时间和地点。系统选择器提供的照片会被去除位置信息。照片只在本机读取，不会上传。</string>
     <string name="album_permission_grant">允许访问</string>

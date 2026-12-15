@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
+import com.lingyuwings.memotrace.backup.JournalBackup
 import com.lingyuwings.memotrace.photo.PhotoImportResult
 import com.lingyuwings.memotrace.photo.PhotoImporter
 import com.lingyuwings.memotrace.photo.photoThumbnailFile
@@ -14,19 +15,24 @@ import com.lingyuwings.memotrace.trip.TripDatabase
 import com.lingyuwings.memotrace.trip.TripRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class TripViewModel(application: Application) : AndroidViewModel(application) {
     private val database = TripDatabase.get(application)
     private val repository = TripRepository(database.tripDao())
     private val importer = PhotoImporter(application, database)
+    private val journalBackup = JournalBackup(application, database)
+    internal val backup = BackupController(journalBackup, viewModelScope)
 
     val photoCounts = database.photoDao().observePhotoCounts()
         .map { counts -> counts.associate { it.tripId to it.count } }
@@ -37,6 +43,7 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private val mutableImports = MutableStateFlow<Map<Long, PhotoImportState>>(emptyMap())
+    private val importJobs = mutableMapOf<Long, Job>()
     val imports = mutableImports.asStateFlow()
 
     val trips: StateFlow<List<Trip>?> = repository.observeTrips().stateIn(
@@ -52,10 +59,16 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 importer.cleanUpThumbnails()
+                journalBackup.cleanUp()
             } catch (_: android.database.sqlite.SQLiteException) {
                 // Thumbnail cleanup is best effort and must not block the journal.
             }
         }
+    }
+
+    override fun onCleared() {
+        backup.discardPassword()
+        super.onCleared()
     }
 
     fun createTrip(title: String) {
@@ -82,13 +95,16 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun deleteTrip(tripId: Long) {
+        cancelImport(tripId)
         val app = getApplication<Application>()
         withContext(Dispatchers.IO) {
-            val thumbnails = database.photoDao().findThumbnailNamesByTrip(tripId)
-            repository.deleteTrip(tripId)
-            // Keep original photos in the device gallery intact; only remove private thumbnails.
-            for (fileName in thumbnails) {
-                photoThumbnailFile(app, fileName).delete()
+            PhotoImporter.importMutex.withLock {
+                val thumbnails = database.photoDao().findThumbnailNamesByTrip(tripId)
+                repository.deleteTrip(tripId)
+                // Keep original photos in the device gallery intact; only remove private thumbnails.
+                for (fileName in thumbnails) {
+                    photoThumbnailFile(app, fileName).delete()
+                }
             }
         }
     }
@@ -111,20 +127,37 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
     fun importPhotos(tripId: Long, uris: List<Uri>) {
         if (uris.isEmpty() || mutableImports.value[tripId] is PhotoImportState.Running) return
         val total = uris.size
-        mutableImports.value += tripId to PhotoImportState.Running(processed = 0, total = total)
-        viewModelScope.launch {
-            val status = try {
+        mutableImports.update { it + (tripId to PhotoImportState.Running(total = total)) }
+        importJobs[tripId] = viewModelScope.launch {
+            val status: PhotoImportState = try {
                 val result = importer.importPhotos(tripId, uris) { processed, expectedTotal ->
-                    mutableImports.value += tripId to PhotoImportState.Running(processed = processed, total = expectedTotal)
+                    // Multiple workers report concurrently. Never regress progress or undo a cancel request.
+                    mutableImports.update { states ->
+                        val current = states[tripId] as? PhotoImportState.Running
+                        if (current == null || current.stopping || processed <= current.processed) states
+                        else states + (tripId to PhotoImportState.Running(processed, expectedTotal))
+                    }
                 }
                 PhotoImportState.Completed(result)
             } catch (cancelled: CancellationException) {
+                mutableImports.update { it + (tripId to PhotoImportState.Cancelled) }
                 throw cancelled
             } catch (_: Exception) {
                 PhotoImportState.Failed
+            } finally {
+                importJobs.remove(tripId)
             }
-            mutableImports.value += tripId to status
+            mutableImports.update { it + (tripId to status) }
         }
+    }
+
+    fun cancelImport(tripId: Long) {
+        val job = importJobs[tripId] ?: return
+        mutableImports.update { states ->
+            val running = states[tripId] as? PhotoImportState.Running ?: return@update states
+            states + (tripId to running.copy(stopping = true))
+        }
+        job.cancel()
     }
 
     suspend fun setPhotoLocation(tripId: Long, photoId: Long, latitude: Double, longitude: Double) {
@@ -145,18 +178,20 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
         if (photoIds.isEmpty()) return
         val app = getApplication<Application>()
         withContext(Dispatchers.IO) {
-            val dao = database.photoDao()
-            val thumbnails = database.withTransaction {
-                if (database.tripDao().findById(tripId)?.coverPhotoId in photoIds) {
-                    database.tripDao().setCover(tripId, null)
+            PhotoImporter.importMutex.withLock {
+                val dao = database.photoDao()
+                val thumbnails = database.withTransaction {
+                    if (database.tripDao().findById(tripId)?.coverPhotoId in photoIds) {
+                        database.tripDao().setCover(tripId, null)
+                    }
+                    photoIds.chunked(500).flatMap { ids ->
+                        dao.findThumbnailNames(tripId, ids).also { dao.deleteByIds(tripId, ids) }
+                    }
                 }
-                photoIds.chunked(500).flatMap { ids ->
-                    dao.findThumbnailNames(tripId, ids).also { dao.deleteByIds(tripId, ids) }
+                // Keep original photos in the device gallery intact; only remove private thumbnails.
+                for (fileName in thumbnails) {
+                    photoThumbnailFile(app, fileName).delete()
                 }
-            }
-            // Keep original photos in the device gallery intact; only remove private thumbnails.
-            for (fileName in thumbnails) {
-                photoThumbnailFile(app, fileName).delete()
             }
         }
     }
@@ -189,7 +224,8 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 sealed interface PhotoImportState {
-    data class Running(val processed: Int = 0, val total: Int = 0) : PhotoImportState
+    data class Running(val processed: Int = 0, val total: Int = 0, val stopping: Boolean = false) : PhotoImportState
+    data object Cancelled : PhotoImportState
     data object Failed : PhotoImportState
     data class Completed(val result: PhotoImportResult) : PhotoImportState
 }

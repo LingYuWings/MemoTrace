@@ -1,9 +1,5 @@
 package com.lingyuwings.memotrace.map
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.LruCache
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,13 +35,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -55,42 +48,31 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.ui.PhotoThumbnail
-import java.io.File
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 
 private const val OSM_MIN_ZOOM = 2.0
 private const val OSM_MAX_ZOOM = 18.0
-private const val OSM_USER_AGENT = "MemoTrace/0.2.1 (Android; local travel journal)"
 
-internal data class TileKey(
-    val sourceId: String,
-    val z: Int,
-    val x: Int,
-    val y: Int,
-)
-
-internal val osmTileMemoryCache = object : LruCache<TileKey, Bitmap>(32 * 1024 * 1024) {
-    override fun sizeOf(key: TileKey, value: Bitmap): Int = value.allocationByteCount
+/** Position the measured badge at its geographic point, including at large font scales. */
+internal fun Modifier.mapAnchor(position: Offset, inset: Dp = 0.dp): Modifier = layout { measurable, constraints ->
+    val marker = measurable.measure(constraints)
+    layout(marker.width, marker.height) {
+        marker.place(
+            (position.x - marker.width / 2f).roundToInt(),
+            (position.y - marker.height + inset.toPx()).roundToInt(),
+        )
+    }
 }
-internal val osmInFlightTiles = ConcurrentHashMap.newKeySet<TileKey>()
-private val osmDownloadSemaphore = Semaphore(4)
 
 /**
  * Interactive Web Mercator slippy map backed by Google 2D Map Tiles (when [googleTileSession] is
@@ -100,7 +82,7 @@ private val osmDownloadSemaphore = Semaphore(4)
 @Composable
 internal fun OsmTrailView(
     groups: List<PhotoPlaceGroup>,
-    segments: List<PhotoSegment>,
+    lines: List<List<RoutePoint>>,
     onlineTilesEnabled: Boolean,
     onGroupClick: (PhotoPlaceGroup) -> Unit,
     modifier: Modifier = Modifier,
@@ -111,7 +93,6 @@ internal fun OsmTrailView(
     focusGroupKey: String? = null,
     onFocusConsumed: () -> Unit = {},
 ) {
-    val context = LocalContext.current
     val density = LocalDensity.current.density
     val tileSizePx = DEFAULT_TILE_SIZE_PX * density.coerceIn(1f, 2.5f)
     val bgColor = MaterialTheme.colorScheme.surfaceContainerLowest
@@ -120,7 +101,6 @@ internal fun OsmTrailView(
     var center by remember { mutableStateOf(groups.firstOrNull()?.center ?: Wgs84(30.25, 120.15)) }
     var zoom by remember { mutableDoubleStateOf(13.0) }
     var cameraInitialized by remember { mutableStateOf(false) }
-    var tileVersion by remember { mutableIntStateOf(0) }
     var lastPlaybackElapsedMs by remember { mutableLongStateOf(-1L) }
     var lastPlaybackNanos by remember { mutableLongStateOf(0L) }
     var wasPlaybackFinished by remember { mutableStateOf(false) }
@@ -133,19 +113,22 @@ internal fun OsmTrailView(
     ) {
         val widthPx = constraints.maxWidth.toDouble().coerceAtLeast(1.0)
         val heightPx = constraints.maxHeight.toDouble().coerceAtLeast(1.0)
-        val groupPointsKey = remember(groups) { groups.map { it.key to it.center } }
+        val groupPointsKey = remember(groups) { groups.map { it.center } }
+        val overview = remember(groupPointsKey, widthPx, heightPx, tileSizePx) {
+            computeFitCamera(
+                points = groupPointsKey,
+                viewportWidthPx = widthPx,
+                viewportHeightPx = heightPx,
+                paddingPx = 76.0 * density,
+                minZoom = OSM_MIN_ZOOM,
+                maxZoom = 16.5,
+                tileSize = tileSizePx,
+            )
+        }
 
         LaunchedEffect(groupPointsKey, widthPx, heightPx) {
             if (!cameraInitialized && groups.isNotEmpty() && widthPx > 1.0 && heightPx > 1.0) {
-                val target = computeFitCamera(
-                    points = groups.map { it.center },
-                    viewportWidthPx = widthPx,
-                    viewportHeightPx = heightPx,
-                    paddingPx = 76.0 * density,
-                    minZoom = OSM_MIN_ZOOM,
-                    maxZoom = 16.5,
-                    tileSize = tileSizePx,
-                )
+                val target = overview
                 center = target.center
                 zoom = target.zoom
                 cameraInitialized = true
@@ -171,15 +154,7 @@ internal fun OsmTrailView(
                 MapCameraAction.ZoomOut -> zoom = (zoom - 1.0).coerceAtLeast(OSM_MIN_ZOOM)
                 MapCameraAction.FitAll -> {
                     if (groups.isNotEmpty() && widthPx > 1.0 && heightPx > 1.0) {
-                        val target = computeFitCamera(
-                            points = groups.map { it.center },
-                            viewportWidthPx = widthPx,
-                            viewportHeightPx = heightPx,
-                            paddingPx = 76.0 * density,
-                            minZoom = OSM_MIN_ZOOM,
-                            maxZoom = 16.5,
-                            tileSize = tileSizePx,
-                        )
+                        val target = overview
                         center = target.center
                         zoom = target.zoom
                     }
@@ -202,15 +177,12 @@ internal fun OsmTrailView(
                     wasPlaybackFinished = true
                     lastPlaybackElapsedMs = frame.elapsedMs
                     lastPlaybackNanos = 0L
-                    val target = computeFitCamera(
-                        points = groups.map { it.center },
-                        viewportWidthPx = widthPx,
-                        viewportHeightPx = heightPx,
-                        paddingPx = 76.0 * density,
-                        minZoom = OSM_MIN_ZOOM,
-                        maxZoom = 16.5,
-                        tileSize = tileSizePx,
-                    )
+                    val target = overview
+                    if (frame.reducedMotion) {
+                        center = target.center
+                        zoom = target.zoom
+                        return@LaunchedEffect
+                    }
                     var prevNanos = withFrameNanos { it }
                     var elapsedSec = 0.0
                     while (elapsedSec < 0.65) {
@@ -221,7 +193,7 @@ internal fun OsmTrailView(
                         val alpha = exponentialDampFactor(6.0, dtSec)
                         center = Wgs84(
                             latitude = center.latitude + (target.center.latitude - center.latitude) * alpha,
-                            longitude = center.longitude + (target.center.longitude - center.longitude) * alpha,
+                            longitude = interpolateLongitude(center.longitude, target.center.longitude, alpha),
                         )
                         zoom += (target.zoom - zoom) * alpha
                     }
@@ -241,28 +213,21 @@ internal fun OsmTrailView(
                 ((nowNanos - lastPlaybackNanos) / 1_000_000_000.0).coerceIn(0.001, 0.05)
             }
             lastPlaybackNanos = nowNanos
+            val seek = frame.isSeekFrom(lastPlaybackElapsedMs)
             lastPlaybackElapsedMs = frame.elapsedMs
 
-            val overviewZoom = if (groups.size >= 2 && widthPx > 1.0 && heightPx > 1.0) {
-                computeFitCamera(
-                    points = groups.map { it.center },
-                    viewportWidthPx = widthPx,
-                    viewportHeightPx = heightPx,
-                    paddingPx = 76.0 * density,
-                    minZoom = OSM_MIN_ZOOM,
-                    maxZoom = 16.5,
-                    tileSize = tileSizePx,
-                ).zoom
-            } else {
-                zoom
-            }
             val targetZoom = playbackTargetZoomForLeg(
                 legDistanceMeters = frame.legDistanceMeters,
-                tripOverviewZoom = overviewZoom,
+                tripOverviewZoom = overview.zoom,
                 latitude = head.latitude,
                 viewportWidthPx = widthPx,
                 tileSizePx = tileSizePx,
             )
+            if (seek) {
+                center = Wgs84(head.latitude, head.longitude)
+                zoom = targetZoom
+                return@LaunchedEffect
+            }
             val next = stepPlaybackCamera(
                 current = PlaybackCameraState(center.latitude, center.longitude, zoom),
                 head = head,
@@ -311,38 +276,18 @@ internal fun OsmTrailView(
             }
         }
 
-        LaunchedEffect(visibleTileKeys, onlineTilesEnabled, googleTileSession, tileSource) {
-            if (!onlineTilesEnabled) return@LaunchedEffect
-            for (key in visibleTileKeys) {
-                if (osmTileMemoryCache.get(key) != null || !osmInFlightTiles.add(key)) continue
-                val urlString = googleTileSession?.tileUrl(key.z, key.x, key.y)
-                    ?: tileSource.tileUrl(key.z, key.x, key.y)
-                launch {
-                    try {
-                        val loaded = loadOrFetchOsmTile(context, key, urlString)
-                        if (loaded != null) {
-                            osmTileMemoryCache.put(key, loaded)
-                            tileVersion++
-                        }
-                    } finally {
-                        osmInFlightTiles.remove(key)
-                    }
-                }
-            }
-        }
+        val tileVersion by rememberVisibleTiles(visibleTileKeys, onlineTilesEnabled, googleTileSession, tileSource)
+        val tileFilter = rememberStreetMapFilter(googleTileSession != null)
 
-        val clusterRadiusPx = if (zoom >= 17.5) 22.0 * density else 68.0 * density
-        val clusters = remember(groups, zoom, clusterRadiusPx, tileSizePx) {
-            clusterMapGroups(groups, zoom, clusterRadiusPx, tileSizePx)
+        val clusterZoom = if (playbackFrame == null) zoom else kotlin.math.round(zoom * 4.0) / 4.0
+        val clusterRadiusPx = if (clusterZoom >= 17.5) 22.0 * density else 68.0 * density
+        val clusters = remember(groups, clusterZoom, clusterRadiusPx, tileSizePx) {
+            clusterMapGroups(groups, clusterZoom, clusterRadiusPx, tileSizePx)
         }
-        val segmentArcs = remember(segments) {
-            segments.map { seg ->
-                buildCurvedArc(
-                    from = RoutePoint(seg.from.latitude, seg.from.longitude),
-                    to = RoutePoint(seg.to.latitude, seg.to.longitude),
-                    steps = 20,
-                    curvature = 0.14,
-                )
+        // Project each vertex once at unit scale. A moving camera only changes scale and translation.
+        val worldLines = remember(lines) {
+            lines.map { line ->
+                line.map { wgs84ToWorldPixel(Wgs84(it.latitude, it.longitude), 0.0, 1.0) }
             }
         }
 
@@ -404,90 +349,68 @@ internal fun OsmTrailView(
                             image = bitmap.asImageBitmap(),
                             dstOffset = IntOffset(screenX, screenY),
                             dstSize = dstSize,
+                            colorFilter = tileFilter,
                         )
                     }
                 }
             }
 
-            fun drawRoundedPolyline(
-                geoPoints: List<RoutePoint>,
+            fun drawTrail(
+                completed: Int,
+                active: List<RoutePoint>,
                 strokeColor: Color,
                 casingColor: Color,
                 strokeWidth: Float,
                 casingWidth: Float,
-                pathEffect: PathEffect? = null,
             ) {
-                if (geoPoints.size < 2) return
-                val screenPoints = geoPoints.map { toScreen(Wgs84(it.latitude, it.longitude)) }
-                val path = Path().apply {
-                    moveTo(screenPoints.first().x, screenPoints.first().y)
-                    for (i in 1 until screenPoints.size) {
-                        lineTo(screenPoints[i].x, screenPoints[i].y)
+                val path = Path()
+                var lastX = Float.NaN
+                fun append(x: Float, y: Float, start: Boolean) {
+                    if (start || kotlin.math.abs(x - lastX) > worldSize / 2.0) {
+                        // Never draw across the viewport when the far edge of the world wraps.
+                        path.moveTo(x, y)
+                    } else {
+                        path.lineTo(x, y)
+                    }
+                    lastX = x
+                }
+                for (index in 0 until completed) {
+                    val line = worldLines[index]
+                    for (i in line.indices) {
+                        val vertex = line[i]
+                        var dx = vertex.x * worldSize - centerWorld.x
+                        if (dx > worldSize / 2.0) dx -= worldSize
+                        if (dx < -worldSize / 2.0) dx += worldSize
+                        append((widthPx / 2.0 + dx).toFloat(), (vertex.y * worldSize - topLeftY).toFloat(), i == 0)
                     }
                 }
-                drawPath(
-                    path = path,
-                    color = casingColor,
-                    style = Stroke(width = casingWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-                drawPath(
-                    path = path,
-                    color = strokeColor,
-                    style = Stroke(
-                        width = strokeWidth,
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round,
-                        pathEffect = pathEffect,
-                    ),
-                )
-                val capRadius = strokeWidth * 0.55f
-                val casingRadius = casingWidth * 0.52f
-                val start = screenPoints.first()
-                val end = screenPoints.last()
-                drawCircle(casingColor, radius = casingRadius, center = start)
-                drawCircle(strokeColor, radius = capRadius, center = start)
-                drawCircle(casingColor, radius = casingRadius, center = end)
-                drawCircle(strokeColor, radius = capRadius, center = end)
+                active.forEachIndexed { i, point ->
+                    val screen = toScreen(Wgs84(point.latitude, point.longitude))
+                    append(screen.x, screen.y, i == 0)
+                }
+                drawPath(path, casingColor, style = Stroke(width = casingWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, strokeColor, style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
 
-            // Dim base trail slightly during playback so the animated path stands out clearly.
             val baseAlpha = if (playbackFrame != null) 0.28f else 1f
-            val trailDashEffect = PathEffect.dashPathEffect(floatArrayOf(9f * density, 6f * density))
-            val casingColor = Color.White.copy(alpha = 0.72f * baseAlpha)
-            val trailColor = Color(TrailLineStyle.Trail.argb).copy(alpha = baseAlpha)
-            for (arc in segmentArcs) {
-                drawRoundedPolyline(
-                    geoPoints = arc,
-                    strokeColor = trailColor,
-                    casingColor = casingColor,
-                    strokeWidth = 3.6f * density,
-                    casingWidth = 6.2f * density,
-                    pathEffect = trailDashEffect,
-                )
-            }
-
-            // Non-linear animated playback trail overlay with rounded endcaps and glowing moving head.
+            drawTrail(
+                completed = lines.size,
+                active = emptyList(),
+                strokeColor = Color(TrailLineStyle.Trail.argb).copy(alpha = baseAlpha),
+                casingColor = Color.White.copy(alpha = 0.72f * baseAlpha),
+                strokeWidth = 3.6f * density,
+                casingWidth = 6.2f * density,
+            )
             if (playbackFrame != null) {
                 val activeColor = Color(TrailLineStyle.Playback.argb)
-                val activeCasing = Color.White.copy(alpha = 0.9f)
-                for (doneLine in playbackFrame.completedLines) {
-                    drawRoundedPolyline(
-                        geoPoints = doneLine,
-                        strokeColor = activeColor.copy(alpha = 0.88f),
-                        casingColor = activeCasing,
-                        strokeWidth = 4.6f * density,
-                        casingWidth = 7.4f * density,
-                    )
-                }
-                if (playbackFrame.activeLine.size >= 2) {
-                    drawRoundedPolyline(
-                        geoPoints = playbackFrame.activeLine,
-                        strokeColor = activeColor,
-                        casingColor = activeCasing,
-                        strokeWidth = 5.2f * density,
-                        casingWidth = 8.4f * density,
-                    )
-                }
+                drawTrail(
+                    completed = playbackFrame.completedLines.size,
+                    active = playbackFrame.activeLine,
+                    strokeColor = activeColor,
+                    casingColor = Color.White.copy(alpha = 0.9f),
+                    strokeWidth = 4.6f * density,
+                    casingWidth = 7.4f * density,
+                )
                 playbackFrame.headPoint?.let { head ->
                     val centerPx = toScreen(Wgs84(head.latitude, head.longitude))
                     drawCircle(activeColor.copy(alpha = 0.24f), radius = 13f * density, center = centerPx)
@@ -499,20 +422,13 @@ internal fun OsmTrailView(
 
         // Photo group cover markers and dynamic zoom clusters overlaid on screen.
         val markerHalfWidthPx = (52.dp.value * density).roundToInt()
-        val markerHeightPx = (78.dp.value * density).roundToInt()
+        val markerHeightPx = (112.dp.value * density).roundToInt()
         for (cluster in clusters) {
             val pos = toScreen(cluster.center)
             if (pos.x < -markerHalfWidthPx * 2 || pos.x > widthPx + markerHalfWidthPx * 2 ||
                 pos.y < -markerHeightPx * 2 || pos.y > heightPx + markerHeightPx * 2
             ) continue
-            Box(
-                modifier = Modifier.offset {
-                    IntOffset(
-                        x = pos.x.roundToInt() - markerHalfWidthPx,
-                        y = pos.y.roundToInt() - markerHeightPx,
-                    )
-                },
-            ) {
+            Box(modifier = Modifier.mapAnchor(pos, inset = 4.dp)) {
                 MapClusterMarkerCard(
                     cluster = cluster,
                     onClick = {
@@ -537,11 +453,15 @@ internal fun OsmTrailView(
             }
         }
 
-        // Attribution / offline badge in bottom-start.
+        // Keep attribution clear of the horizontal dock on short screens and the play button
+        // on tall screens, even when the user enlarges the system font.
+        val compact = maxHeight < 360.dp
         Surface(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
             shape = MaterialTheme.shapes.extraSmall,
-            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
+            modifier = Modifier.align(if (compact) Alignment.TopStart else Alignment.BottomStart)
+                .widthIn(max = if (compact) maxWidth else (maxWidth - 148.dp).coerceAtLeast(96.dp))
+                .padding(8.dp),
         ) {
             val attributionRes = when {
                 !onlineTilesEnabled -> R.string.osm_offline_canvas
@@ -679,46 +599,3 @@ internal fun MapControlButton(text: String, description: String, onClick: () -> 
         }
     }
 }
-
-internal suspend fun loadOrFetchOsmTile(context: Context, key: TileKey, urlString: String): Bitmap? =
-    withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "map-tiles/${key.sourceId}/${key.z}/${key.x}")
-        val file = File(dir, "${key.y}.tile")
-        if (file.isFile && file.length() > 0L) {
-            BitmapFactory.decodeFile(file.path)?.let { return@withContext it }
-            file.delete()
-        }
-        osmDownloadSemaphore.withPermit {
-            if (file.isFile && file.length() > 0L) {
-                BitmapFactory.decodeFile(file.path)?.let { return@withPermit it }
-            }
-            val url = URL(urlString)
-            var connection: HttpURLConnection? = null
-            try {
-                connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8_000
-                    readTimeout = 8_000
-                    setRequestProperty("User-Agent", OSM_USER_AGENT)
-                }
-                if (connection.responseCode != HttpURLConnection.HTTP_OK) return@withPermit null
-                val bytes = connection.inputStream.use { it.readBytes() }
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@withPermit null
-                if (dir.mkdirs() || dir.isDirectory) {
-                    val temp = File(dir, "${key.y}.tmp")
-                    try {
-                        temp.writeBytes(bytes)
-                        temp.renameTo(file)
-                    } catch (_: IOException) {
-                        temp.delete()
-                    }
-                }
-                bitmap
-            } catch (_: IOException) {
-                null
-            } catch (_: RuntimeException) {
-                null
-            } finally {
-                connection?.disconnect()
-            }
-        }
-    }

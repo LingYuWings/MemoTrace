@@ -36,9 +36,9 @@ data class PhotoImportResult(
     val unreadable: Int = 0,
     val saveFailed: Int = 0,
     val duplicate: Int = 0,
-    val overLimit: Int = 0,
     /** Added photos without GPS whose original could not be opened, so location may be redacted. */
     val locationRestricted: Int = 0,
+    val reconnected: Int = 0,
 )
 
 class PhotoImporter(context: Context, private val database: TripDatabase) {
@@ -88,56 +88,57 @@ class PhotoImporter(context: Context, private val database: TripDatabase) {
             // and memory remains flat even when importing 1,000+ photos with no artificial cap.
             for (chunk in uris.chunked(IMPORT_DB_BATCH_SIZE)) {
                 ensureActive()
-                val chunkResults = coroutineScope {
-                    chunk.map { uri ->
-                        async(Dispatchers.IO) {
-                            workerLimit.withPermit {
-                                try {
-                                    prepareOne(
-                                        tripId = tripId,
-                                        uri = uri,
-                                        tripZone = tripZone,
-                                        canReadOriginal = canReadOriginal,
-                                        existingByUri = existingByUri,
-                                        existingByHash = existingByHash,
-                                        claimLock = claimLock,
-                                        claimedUris = claimedUris,
-                                        claimedHashes = claimedHashes,
-                                    )
-                                } catch (_: UnsupportedPhotoException) {
-                                    PreparedResult.OutcomeOnly(Outcome.UNSUPPORTED)
-                                } catch (_: IOException) {
-                                    PreparedResult.OutcomeOnly(Outcome.UNREADABLE)
-                                } catch (_: SQLiteException) {
-                                    PreparedResult.OutcomeOnly(Outcome.SAVE_FAILED)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: RuntimeException) {
-                                    PreparedResult.OutcomeOnly(Outcome.UNREADABLE)
-                                } finally {
-                                    val done = processedCounter.incrementAndGet()
-                                    if (done == total || done % PROGRESS_NOTIFY_STRIDE == 0) {
-                                        onProgress(done, total)
+                StagedThumbnails().use { pending ->
+                    val chunkResults = coroutineScope {
+                        chunk.map { uri ->
+                            async(Dispatchers.IO) {
+                                workerLimit.withPermit {
+                                    try {
+                                        prepareOne(
+                                            tripId = tripId,
+                                            uri = uri,
+                                            tripZone = tripZone,
+                                            canReadOriginal = canReadOriginal,
+                                            existingByUri = existingByUri,
+                                            existingByHash = existingByHash,
+                                            claimLock = claimLock,
+                                            claimedUris = claimedUris,
+                                            claimedHashes = claimedHashes,
+                                        ).also { result ->
+                                            if (result is PreparedResult.Ready) pending.track(result.thumbnailFile)
+                                        }
+                                    } catch (_: UnsupportedPhotoException) {
+                                        PreparedResult.OutcomeOnly(Outcome.UNSUPPORTED)
+                                    } catch (_: IOException) {
+                                        PreparedResult.OutcomeOnly(Outcome.UNREADABLE)
+                                    } catch (_: SQLiteException) {
+                                        PreparedResult.OutcomeOnly(Outcome.SAVE_FAILED)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: RuntimeException) {
+                                        PreparedResult.OutcomeOnly(Outcome.UNREADABLE)
+                                    } finally {
+                                        val done = processedCounter.incrementAndGet()
+                                        if (done == total || done % PROGRESS_NOTIFY_STRIDE == 0) {
+                                            onProgress(done, total)
+                                        }
                                     }
                                 }
                             }
-                        }
-                    }.awaitAll()
-                }
-
-                val readyToInsert = ArrayList<PreparedResult.Ready>(chunkResults.size)
-                for (item in chunkResults) {
-                    when (item) {
-                        is PreparedResult.OutcomeOnly -> outcomes[item.outcome.ordinal]++
-                        is PreparedResult.Ready -> readyToInsert.add(item)
+                        }.awaitAll()
                     }
-                }
-                if (readyToInsert.isEmpty()) continue
 
-                var commitSucceeded = false
-                try {
+                    val readyToInsert = ArrayList<PreparedResult.Ready>(chunkResults.size)
+                    for (item in chunkResults) {
+                        when (item) {
+                            is PreparedResult.OutcomeOnly -> outcomes[item.outcome.ordinal]++
+                            is PreparedResult.Ready -> readyToInsert.add(item)
+                        }
+                    }
+                    if (readyToInsert.isEmpty()) return@use
+
                     currentCoroutineContext().ensureActive()
-                    withContext(NonCancellable) {
+                    withContext(NonCancellable) commit@{
                         val rowIds = try {
                             database.withTransaction {
                                 val ids = photos.insertAll(readyToInsert.map { it.photo })
@@ -146,9 +147,11 @@ class PhotoImporter(context: Context, private val database: TripDatabase) {
                             }
                         } catch (_: SQLiteException) {
                             outcomes[Outcome.SAVE_FAILED.ordinal] += readyToInsert.size
-                            return@withContext
+                            return@commit
                         }
-                        commitSucceeded = true
+                        rowIds.forEachIndexed { index, id ->
+                            if (id > 0L) pending.publish(readyToInsert[index].thumbnailFile.name)
+                        }
                         for (i in readyToInsert.indices) {
                             val item = readyToInsert[i]
                             val insertedId = rowIds.getOrElse(i) { -1L }
@@ -160,14 +163,9 @@ class PhotoImporter(context: Context, private val database: TripDatabase) {
                                 persistReadAccess(item.uri)
                                 if (item.locationRestricted) locationRestricted++
                             } else {
-                                item.thumbnailFile.delete()
                                 outcomes[Outcome.DUPLICATE.ordinal]++
                             }
                         }
-                    }
-                } finally {
-                    if (!commitSucceeded) {
-                        readyToInsert.forEach { it.thumbnailFile.delete() }
                     }
                 }
             }
@@ -204,7 +202,12 @@ class PhotoImporter(context: Context, private val database: TripDatabase) {
 
         val (source, hash) = hashPhotoWithFallback(initialSource)
         existingByHash[hash]?.let { existing ->
-            enrichDuplicate(existing, source, tripZone)
+            if (existing.isThumbnailOnly && photos.reconnectOriginal(existing.id, existing.sourceUri, sourceUri) == 1) {
+                persistReadAccess(uri)
+                // Reconnecting is not a fresh import. Preserve cleared locations and other manual edits.
+                return PreparedResult.OutcomeOnly(Outcome.RECONNECTED)
+            }
+            if (!existing.isThumbnailOnly) enrichDuplicate(existing, source, tripZone)
             return PreparedResult.OutcomeOnly(Outcome.DUPLICATE)
         }
         val hashClaimed = synchronized(claimLock) { claimedHashes.add(hash) }
@@ -368,7 +371,7 @@ class PhotoImporter(context: Context, private val database: TripDatabase) {
         val longitude: Double?,
     )
 
-    private enum class Outcome { ADDED, DUPLICATE, UNSUPPORTED, UNREADABLE, SAVE_FAILED }
+    private enum class Outcome { ADDED, DUPLICATE, RECONNECTED, UNSUPPORTED, UNREADABLE, SAVE_FAILED }
 
     private fun toImportResult(outcomes: IntArray): PhotoImportResult {
         val duplicate = outcomes[Outcome.DUPLICATE.ordinal]
@@ -383,7 +386,7 @@ class PhotoImporter(context: Context, private val database: TripDatabase) {
             unreadable = unreadable,
             saveFailed = saveFailed,
             duplicate = duplicate,
-            overLimit = 0,
+            reconnected = outcomes[Outcome.RECONNECTED.ordinal],
         )
     }
 
@@ -392,6 +395,6 @@ class PhotoImporter(context: Context, private val database: TripDatabase) {
         private const val IMPORT_DB_BATCH_SIZE = 24
         private const val HASH_READ_BUFFER_BYTES = 64 * 1024
         private const val PROGRESS_NOTIFY_STRIDE = 4
-        private val importMutex = Mutex()
+        internal val importMutex = Mutex()
     }
 }

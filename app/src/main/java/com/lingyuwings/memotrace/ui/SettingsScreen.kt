@@ -1,6 +1,7 @@
 package com.lingyuwings.memotrace.ui
 
 import android.content.Context
+import android.text.format.Formatter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,19 +48,24 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.AMAP_SDK_INCLUDED
+import com.lingyuwings.memotrace.map.MAP_CACHE_LIMIT_MIB
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
+import com.lingyuwings.memotrace.map.mapCacheBytes
 import com.lingyuwings.memotrace.map.maskMapApiKey
 import com.lingyuwings.memotrace.ui.theme.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    model: TripViewModel,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     onlineMapEnabled: Boolean,
@@ -88,6 +95,7 @@ fun SettingsScreen(
         },
     ) { insets ->
         SettingsContent(
+            model = model,
             themeMode = themeMode,
             onThemeModeChange = onThemeModeChange,
             onlineMapEnabled = onlineMapEnabled,
@@ -103,6 +111,7 @@ fun SettingsScreen(
 
 @Composable
 internal fun SettingsContent(
+    model: TripViewModel,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     onlineMapEnabled: Boolean,
@@ -209,6 +218,12 @@ internal fun SettingsContent(
                     apiKey = userApiKeys.forProvider(effectiveMapProvider),
                     onClick = onOpenApiKeySettings,
                 )
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                MapCacheSetting()
+            }
+
+            SettingsSection(title = stringResource(R.string.backup_title)) {
+                BackupSettings(model.backup)
             }
 
             if (version != null) {
@@ -333,6 +348,46 @@ private fun ApiKeyEntryRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun MapCacheSetting() {
+    val context = LocalContext.current
+    var size by remember { mutableStateOf<Long?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    var clearFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(clearing, context) {
+        size = mapCacheBytes(context, clear = clearing)
+        if (clearing) {
+            clearFailed = size != 0L
+            clearing = false
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.map_cache_title), style = MaterialTheme.typography.titleMedium)
+            val sizeLabel = size?.let { Formatter.formatShortFileSize(context, it) }
+            val status = when {
+                clearing -> stringResource(R.string.map_cache_clearing)
+                clearFailed -> stringResource(R.string.map_cache_failed)
+                sizeLabel == null -> stringResource(R.string.map_cache_checking)
+                else -> stringResource(R.string.map_cache_size, sizeLabel, MAP_CACHE_LIMIT_MIB)
+            }
+            Text(
+                status,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TextButton(enabled = !clearing && (size ?: 0L) > 0L, onClick = { clearing = true }) {
+            Text(stringResource(R.string.map_cache_clear))
+        }
     }
 }
 

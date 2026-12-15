@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -612,7 +613,7 @@ private val timelineThumbSemaphore = Semaphore(6)
 @Composable
 internal fun PhotoThumbnail(
     photo: TripPhoto,
-    modifier: Modifier = Modifier.size(88.dp),
+    modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.medium,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
@@ -627,32 +628,34 @@ internal fun PhotoThumbnail(
 @Composable
 internal fun PhotoThumbnailFile(
     fileName: String,
-    modifier: Modifier = Modifier.size(88.dp),
+    modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.medium,
     contentScale: ContentScale = ContentScale.Crop,
 ) {
     val context = LocalContext.current
-    val image by produceState(
-        initialValue = photoThumbnailCache.get(fileName)?.asImageBitmap(),
-        fileName,
-    ) {
-        if (value == null) {
-            value = withContext(Dispatchers.IO) {
-                timelineThumbSemaphore.withPermit {
-                    photoThumbnailCache.get(fileName)?.let { return@withPermit it.asImageBitmap() }
-                    val options = BitmapFactory.Options().apply {
-                        if (fileName.endsWith(".jpg", ignoreCase = true) || fileName.endsWith(".jpeg", ignoreCase = true)) {
-                            inPreferredConfig = Bitmap.Config.RGB_565
+    val image by key(fileName) {
+        produceState(
+            initialValue = photoThumbnailCache.get(fileName)?.asImageBitmap(),
+            fileName,
+        ) {
+            if (value == null) {
+                value = withContext(Dispatchers.IO) {
+                    timelineThumbSemaphore.withPermit {
+                        photoThumbnailCache.get(fileName)?.let { return@withPermit it.asImageBitmap() }
+                        val options = BitmapFactory.Options().apply {
+                            if (fileName.endsWith(".jpg", ignoreCase = true) || fileName.endsWith(".jpeg", ignoreCase = true)) {
+                                inPreferredConfig = Bitmap.Config.RGB_565
+                            }
                         }
+                        BitmapFactory.decodeFile(photoThumbnailFile(context, fileName).path, options)?.also {
+                            photoThumbnailCache.put(fileName, it)
+                        }?.asImageBitmap()
                     }
-                    BitmapFactory.decodeFile(photoThumbnailFile(context, fileName).path, options)?.also {
-                        photoThumbnailCache.put(fileName, it)
-                    }?.asImageBitmap()
                 }
             }
         }
     }
-    Box(modifier.clip(shape), contentAlignment = Alignment.Center) {
+    Box(modifier.size(88.dp).clip(shape), contentAlignment = Alignment.Center) {
         val bitmap = image
         if (bitmap != null) {
             Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = contentScale)
@@ -663,22 +666,38 @@ internal fun PhotoThumbnailFile(
 }
 
 @Composable
-internal fun PhotoImportStatus(state: PhotoImportState?) {
+internal fun PhotoImportStatus(state: PhotoImportState?, onCancel: () -> Unit) {
     val modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         .semantics { liveRegion = LiveRegionMode.Polite }
     when (state) {
         is PhotoImportState.Running -> Column(modifier.fillMaxWidth()) {
-            if (state.total > 0) {
-                Text(stringResource(R.string.photo_importing_progress, state.processed.coerceAtMost(state.total), state.total))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val label = when {
+                    state.stopping -> stringResource(R.string.photo_import_stopping)
+                    state.total > 0 -> stringResource(
+                        R.string.photo_importing_progress, state.processed.coerceAtMost(state.total), state.total,
+                    )
+                    else -> stringResource(R.string.photo_importing)
+                }
+                Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                TextButton(enabled = !state.stopping, onClick = onCancel) {
+                    Text(stringResource(R.string.photo_import_cancel))
+                }
+            }
+            if (state.total > 0 && !state.stopping) {
                 LinearProgressIndicator(
                     progress = { (state.processed.toFloat() / state.total.toFloat()).coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 )
             } else {
-                Text(stringResource(R.string.photo_importing))
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
             }
         }
+        PhotoImportState.Cancelled -> Text(
+            stringResource(R.string.photo_import_cancelled),
+            modifier = modifier,
+            style = MaterialTheme.typography.bodySmall,
+        )
         is PhotoImportState.Completed -> {
             val result = state.result
             Column(modifier) {
@@ -686,10 +705,10 @@ internal fun PhotoImportStatus(state: PhotoImportState?) {
                     stringResource(R.string.photo_import_summary, result.added, result.skipped, result.failed),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (result.reconnected > 0) Text(stringResource(R.string.photo_import_reconnected, result.reconnected))
                 if (result.unsupported > 0) Text(stringResource(R.string.photo_import_unsupported, result.unsupported))
                 if (result.unreadable > 0) Text(stringResource(R.string.photo_import_unreadable, result.unreadable))
                 if (result.saveFailed > 0) Text(stringResource(R.string.photo_import_save_failed, result.saveFailed))
-                if (result.overLimit > 0) Text(stringResource(R.string.photo_import_over_limit, result.overLimit))
                 if (result.locationRestricted > 0) {
                     Text(
                         stringResource(R.string.photo_import_location_restricted, result.locationRestricted),
