@@ -1,0 +1,93 @@
+<resources>
+    <string name="amap_empty_points">Photos with locations will appear on the map.</string>
+    <string name="amap_open_timeline">Back to timeline</string>
+    <string name="amap_loading_map">Loading AMap…</string>
+    <string name="amap_failed_map">Could not load AMap. Check your connection and API key.</string>
+    <string name="amap_retry_map">Retry</string>
+    <string name="amap_open_settings">Map settings</string>
+    <string name="google_attribution">© Google Maps</string>
+    <string name="google_banner_no_key">No Google API key. Using Esri for photo locations and playback.</string>
+    <string name="google_banner_tiles_fallback">Google map tiles are unavailable. Using Esri instead. Check that the Map Tiles API is enabled.</string>
+    <string name="map_playback_seek">Seek through trip</string>
+    <string name="map_all_days">All days</string>
+    <string name="map_dismiss_notice">Dismiss map notice</string>
+    <string name="map_cache_title">Map tile cache</string>
+    <string name="map_cache_size">%1$s used of %2$d MiB. Clearing the cache leaves trips, photos and the AMap cache intact.</string>
+    <string name="map_cache_checking">Checking cache size…</string>
+    <string name="map_cache_clear">Clear cache</string>
+    <string name="map_cache_clearing">Clearing map tiles…</string>
+    <string name="map_cache_failed">Some tiles could not be cleared. Try again.</string>
+    <string name="map_playback_next">Next stop</string>
+    <string name="map_playback_speed">Change playback speed, currently %1$s</string>
+    <string name="map_playback_arrival">Arrived at %1$s</string>
+    <string name="map_leg_distance">≈ %1$s on map</string>
+    <string name="map_playback_station">%1$d/%2$d · %3$s</string>
+    <string name="map_playback_play">Play</string>
+    <string name="map_playback_pause">Pause</string>
+    <string name="map_playback_replay">Replay</string>
+    <string name="map_playback_stop">Exit playback</string>
+    <string name="map_playback_speed_1x">1×</string>
+    <string name="map_playback_speed_2x">2×</string>
+    <string name="map_playback_leg_status">%1$s → %2$s</string>
+    <plurals name="map_playback_finished">
+        <item quantity="one">Trip complete · %1$d leg</item>
+        <item quantity="other">Trip complete · %1$d legs</item>
+    </plurals>
+    <string name="map_playback_need_two_places">At least two different places are needed for playback.</string>
+    <string name="osm_attribution">© OpenStreetMap</string>
+    <string name="esri_attribution">© Esri ArcGIS Online</string>
+    <string name="osm_offline_canvas">Offline map</string>
+    <string name="osm_banner_no_key">No AMap key. Using Esri for now. Add a key in Settings to use AMap.</string>
+    <string name="osm_banner_esri">Showing your trail on Esri. No key required.</string>
+    <string name="osm_banner_osm">Showing your trail on OpenStreetMap. No key required.</string>
+    <string name="osm_banner_disabled">Online maps are off. Showing your trail offline.</string>
+    <string name="osm_banner_offline">You are offline. Your trail is still available.</string>
+    <string name="map_zoom_in">Zoom in</string>
+    <string name="map_zoom_out">Zoom out</string>
+    <string name="map_fit_bounds">Show all places</string>
+    <string name="map_fit_bounds_short">Fit</string>
+    <plurals name="map_cluster_groups">
+        <item quantity="one">%1$d place</item>
+        <item quantity="other">%1$d places</item>
+    </plurals>
+    <string name="map_cluster_badge">%1$d</string>
+    <plurals name="map_group_marker_description">
+        <item quantity="one">%1$s, %2$d photo. Open place.</item>
+        <item quantity="other">%1$s, %2$d photos. Open place.</item>
+    </plurals>
+    <string name="map_cluster_marker_description">%1$s, %2$s. Zoom in to separate them.</string>
+    <string name="place_group_default_name">Place %1$d</string>
+    <string name="place_groups_empty_title">No places yet</string>
+    <string name="place_groups_empty_description">Photos taken within 150 m of each other are grouped here. Give each place a name to find it later.</string>
+    <plurals name="place_groups_unlocated_hint">
+        <item quantity="one">%1$d photo has no location. Add it on the timeline to include it here.</item>
+        <item quantity="other">%1$d photos have no location. Add locations on the timeline to include them here.</item>
+    </plurals>
+    <string name="place_group_rename">Edit</string>
+    <string name="place_group_rename_dialog_title">Edit place</string>
+    <string name="place_group_rename_label">Place name</string>
+    <string name="place_group_rename_hint">For example, West Lake</string>
+    <string name="place_group_rename_clear">Use default name</string>
+    <string name="place_group_back_to_list">All places</string>
+    <string name="place_group_locate_on_map">Show on map</string>
+    <plurals name="place_group_photo_count">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <string name="place_group_clear_location">Clear locations</string>
+    <plurals name="place_group_clear_location_confirm">
+        <item quantity="one">Clear the location of %2$d photo at “%1$s”? It will stay on the timeline and disappear from the map.</item>
+        <item quantity="other">Clear the locations of %2$d photos at “%1$s”? They will stay on the timeline and disappear from the map.</item>
+    </plurals>
+    <string name="amap_photo_number">Photo %1$d</string>
+    <string name="amap_marker_photo_title">Photos here</string>
+    <string name="amap_marker_index">%1$d / %2$d</string>
+    <string name="amap_marker_previous">Previous</string>
+    <string name="amap_marker_next">Next</string>
+    <string name="amap_marker_edit">View or edit photo details</string>
+    <string name="amap_photo_time_missing">Unknown capture time</string>
+    <plurals name="amap_excluded_photos">
+        <item quantity="one">%d photo is missing a time or location and was left out of the trail.</item>
+        <item quantity="other">%d photos are missing a time or location and were left out of the trail.</item>
+    </plurals>
+</resources>

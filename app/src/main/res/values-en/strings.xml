@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">MemoTrace</string>
+    <string name="trip_list_title">Travel journal</string>
+    <string name="trip_list_empty">No trips yet</string>
+    <string name="trip_create">New trip</string>
+    <string name="trip_title">Trip name</string>
+    <string name="trip_saving">Saving trip…</string>
+    <string name="trip_save_failed">Could not save this trip. Try again.</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="trip_timeline">Timeline</string>
+    <string name="trip_groups">Places</string>
+    <string name="trip_map">Map</string>
+    <string name="trip_timeline_empty">No photos yet</string>
+    <string name="trip_missing">Trip not found</string>
+</resources>

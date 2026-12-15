@@ -28,6 +28,13 @@ android {
         }
     }
 
+    // Users must be able to change language without fetching a language split.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     buildFeatures {
         compose = true
     }

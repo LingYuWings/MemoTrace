@@ -3,6 +3,7 @@ package com.lingyuwings.memotrace.backup
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.room.Room
@@ -17,6 +18,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -70,7 +72,8 @@ class JournalRestoreTest {
         source.placeGroupLabelDao().upsert(PlaceGroupLabel(tripId, "group-$cover", "湖边", 0.0, 0.0, note = "地点备注"))
         source.tripDao().insert(Trip("空旅行"))
         archive = File(context.cacheDir, "archive.zip")
-        JournalBackup(context, source).export(archive.outputStream(), null)
+        val chinese = context.createConfigurationContext(Configuration().apply { setLocale(Locale.SIMPLIFIED_CHINESE) })
+        JournalBackup(chinese, source).export(archive.outputStream(), null)
         source.close()
         file.delete()
         database = newDatabase()
@@ -146,6 +149,24 @@ class JournalRestoreTest {
         assertEquals("湖边", places.single().customName)
         assertEquals("地点备注", places.single().note)
         assertArrayEquals(original, photoThumbnailFile(context, photos.first().thumbnailFileName).readBytes())
+    }
+
+    @Test fun restoringInEnglishKeepsOriginalJournalTextAndCaptureMetadata() = runBlocking {
+        val english = context.createConfigurationContext(Configuration().apply { setLocale(Locale.US) })
+        val restored = JournalBackup(english, database).restore(archive, null)
+        assertEquals(BackupResult(2, 2), restored)
+        val trip = database.tripDao().snapshot().first()
+        assertEquals("公园", trip.title)
+        assertEquals("旅行备注", trip.note)
+        val photos = database.photoDao().observePhotos(trip.id).first()
+        val cover = photos.single { it.id == trip.coverPhotoId }
+        assertEquals("照片备注", cover.note)
+        assertEquals("1970-01-01 00:00:01", cover.capturedAtText)
+        assertEquals(1_000L, cover.capturedAtMillis)
+        assertEquals("+00:00", cover.captureOffset)
+        val place = buildPhotoPlaceGroups(photos, database.placeGroupLabelDao().snapshot(trip.id)).single()
+        assertEquals("湖边", place.customName)
+        assertEquals("地点备注", place.note)
     }
 
     @Test fun sameTitleAndCollidingLocalIdsDoNotOverwriteAndRepeatKeepsLocalEdits() = runBlocking {

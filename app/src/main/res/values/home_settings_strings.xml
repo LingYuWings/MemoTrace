@@ -13,7 +13,9 @@
     <string name="home_trip_rename_title">编辑旅行</string>
     <string name="home_trip_delete">删除旅行</string>
     <string name="home_trip_delete_confirm_title">删除旅行日志</string>
-    <string name="home_trip_delete_confirm_message">确定删除「%1$s」及其中的 %2$d 张照片记录和地点组吗？系统相册中的原图不会被删除。</string>
+    <plurals name="home_trip_delete_confirm_message">
+        <item quantity="other">确定删除「%1$s」及其中的 %2$d 张照片记录和地点组吗？系统相册中的原图不会被删除。</item>
+    </plurals>
     <string name="home_trip_delete_failed">删除失败，请重试</string>
     <string name="home_collage_more">+%1$d</string>
     <string name="home_import_title">快速导入</string>
@@ -84,13 +86,13 @@
     <string name="settings_api_key_nokey_body">如果不填写任何密钥，可在设置中选择 Esri ArcGIS Online（国内多数网络可直连）或 OpenStreetMap 免密钥底图查看照片地点、曲线足迹与行程动画，离线时自动使用本地足迹画布。</string>
     <string name="settings_online_map_allow">启用在线地图</string>
     <string name="settings_online_map_decline">暂不启用</string>
-    <string name="settings_map_disclosure_provider">高德开放平台地图 SDK 由北京高德图强科技有限公司提供。加载在线地图时，高德可能处理地图浏览区域和网络等设备信息。</string>
+    <string name="settings_map_disclosure_provider">高德开放平台地图 SDK 由北京高德图强科技有限公司提供。加载在线地图时，高德可能处理地图浏览区域、地图标注语言和网络等设备信息。</string>
     <string name="settings_map_disclosure_data">照片、拍摄时间和旅行文字保存在设备上，不会上传。你可随时在设置中切换底图或关闭在线地图。</string>
     <string name="settings_esri_disclosure_provider">Esri ArcGIS Online 公共街道瓦片服务由 Esri 提供。启用后会按浏览区域请求在线地图瓦片。</string>
     <string name="settings_esri_disclosure_data">免密钥底图模式仅下载视野范围内的地图瓦片，不上传照片与旅行文字。你可随时在设置中切换底图或关闭在线地图。</string>
     <string name="settings_osm_disclosure_provider">OpenStreetMap 公共瓦片服务由 OpenStreetMap Foundation 提供。启用后会按浏览区域请求在线地图瓦片。</string>
     <string name="settings_osm_disclosure_data">免密钥底图模式仅下载视野范围内的地图瓦片，不上传照片与旅行文字。你可随时在设置中切换底图或关闭在线地图。</string>
-    <string name="settings_google_disclosure_provider">Google 2D 底图由 Google Maps Platform（Map Tiles API）提供。加载在线底图时，Google 可能处理地图浏览区域和网络等设备信息。</string>
+    <string name="settings_google_disclosure_provider">Google 2D 底图由 Google Maps Platform（Map Tiles API）提供。加载在线底图时，Google 可能处理地图浏览区域、地图标注语言和网络等设备信息。</string>
     <string name="settings_google_disclosure_data">照片、拍摄时间和旅行文字保存在设备上，不会上传。你可随时在设置中切换地图服务或关闭在线地图。</string>
     <string name="settings_version">版本 %1$s</string>
     <string name="settings_map_privacy_link">高德开放平台隐私政策</string>

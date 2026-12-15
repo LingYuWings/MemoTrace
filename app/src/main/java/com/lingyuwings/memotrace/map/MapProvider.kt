@@ -1,6 +1,17 @@
 package com.lingyuwings.memotrace.map
 
 import com.lingyuwings.memotrace.R
+import java.util.Locale
+
+/** Only request languages supported by the app. Keep the original Chinese tile directory. */
+internal enum class MapLabelLanguage(val tag: String, val googleSourceId: String) {
+    Chinese("zh-CN", "google-roadmap"),
+    English("en", "google-roadmap-en");
+
+    companion object {
+        fun forLocale(locale: Locale): MapLabelLanguage = if (locale.language == "en") English else Chinese
+    }
+}
 
 /** Key-free Web Mercator raster tile sources usable without a map vendor API key. */
 enum class FreeMapTileSource(

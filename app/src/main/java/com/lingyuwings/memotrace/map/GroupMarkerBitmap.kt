@@ -41,7 +41,7 @@ internal fun createGroupMarkerBitmap(
     val label = if (single != null) {
         single.customName ?: context.getString(R.string.place_group_default_name, single.index)
     } else {
-        context.getString(R.string.map_cluster_groups, cluster.groups.size)
+        context.resources.getQuantityString(R.plurals.map_cluster_groups, cluster.groups.size, cluster.groups.size)
     }
     val badge = if (cluster.isCluster) {
         context.getString(R.string.map_cluster_badge, cluster.groups.size)

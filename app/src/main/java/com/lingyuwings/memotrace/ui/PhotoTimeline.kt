@@ -14,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -60,6 +61,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -135,6 +137,7 @@ internal fun PhotoTimeline(
             PhotoFilter.Unlocated -> photos.filter { it.latitude == null || it.longitude == null }
         }
     }
+    val dates = rememberJournalDates()
     val groups = remember(visiblePhotos) { groupPhotosByDay(visiblePhotos) }
     val orderedVisiblePhotos = remember(groups) { groups.flatMap { it.photos } }
     val visibleIdSet = remember(orderedVisiblePhotos) { orderedVisiblePhotos.mapTo(HashSet()) { it.id } }
@@ -153,27 +156,29 @@ internal fun PhotoTimeline(
                 tonalElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(
-                        enabled = !busy,
-                        onClick = {
-                            managing = false
-                            selectedIds = emptyList()
-                        },
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_close),
-                            contentDescription = stringResource(R.string.photo_manage_done),
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            enabled = !busy,
+                            onClick = {
+                                managing = false
+                                selectedIds = emptyList()
+                            },
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_close),
+                                contentDescription = stringResource(R.string.photo_manage_done),
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.photo_selected_count, activeSelection.size),
+                            style = MaterialTheme.typography.titleMedium,
                         )
                     }
-                    Text(
-                        text = stringResource(R.string.photo_selected_count, activeSelection.size),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f),
-                    )
                     TextButton(
                         enabled = !busy && orderedVisiblePhotos.isNotEmpty(),
                         onClick = {
@@ -182,42 +187,44 @@ internal fun PhotoTimeline(
                     ) {
                         Text(stringResource(if (allSelected) R.string.photo_deselect_all else R.string.photo_select_all))
                     }
-                    if (onBatchEditLocation != null) {
-                        IconButton(
-                            enabled = !busy && activeSelection.isNotEmpty(),
-                            onClick = { onBatchEditLocation(activeSelection) },
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_location),
-                                contentDescription = stringResource(R.string.photo_batch_set_location),
-                            )
+                    Row {
+                        if (onBatchEditLocation != null) {
+                            IconButton(
+                                enabled = !busy && activeSelection.isNotEmpty(),
+                                onClick = { onBatchEditLocation(activeSelection) },
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_location),
+                                    contentDescription = stringResource(R.string.photo_batch_set_location),
+                                )
+                            }
                         }
-                    }
-                    if (onClearLocations != null) {
-                        IconButton(
-                            enabled = !busy && selectedLocatedIds.isNotEmpty(),
-                            onClick = { pendingClearIds = selectedLocatedIds },
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_location_off),
-                                contentDescription = stringResource(R.string.photo_clear_location),
-                            )
+                        if (onClearLocations != null) {
+                            IconButton(
+                                enabled = !busy && selectedLocatedIds.isNotEmpty(),
+                                onClick = { pendingClearIds = selectedLocatedIds },
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_location_off),
+                                    contentDescription = stringResource(R.string.photo_clear_location),
+                                )
+                            }
                         }
-                    }
-                    if (onDeletePhotos != null) {
-                        IconButton(
-                            enabled = !busy && activeSelection.isNotEmpty(),
-                            onClick = { pendingDeleteIds = activeSelection },
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_delete),
-                                contentDescription = stringResource(R.string.photo_delete),
-                                tint = if (activeSelection.isNotEmpty()) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                                },
-                            )
+                        if (onDeletePhotos != null) {
+                            IconButton(
+                                enabled = !busy && activeSelection.isNotEmpty(),
+                                onClick = { pendingDeleteIds = activeSelection },
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_delete),
+                                    contentDescription = stringResource(R.string.photo_delete),
+                                    tint = if (activeSelection.isNotEmpty()) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -288,7 +295,7 @@ internal fun PhotoTimeline(
                         contentType = "day_header",
                     ) {
                         DaySectionHeader(
-                            title = group.date?.let(::formatPhotoDayHeading) ?: stringResource(R.string.photo_date_unknown),
+                            title = group.date?.let { dates.heading(it) } ?: stringResource(R.string.photo_date_unknown),
                             count = group.photos.size,
                             topPadding = if (index == 0) 8.dp else 20.dp,
                             managing = managing,
@@ -310,6 +317,7 @@ internal fun PhotoTimeline(
                         val isSelected = photo.id in selectedSet
                         GooglePhotosTile(
                             photo = photo,
+                            dates = dates,
                             managing = managing,
                             selected = isSelected,
                             onClick = {
@@ -361,7 +369,10 @@ internal fun PhotoTimeline(
             text = {
                 Text(
                     if (deleteTargets.size == 1) stringResource(R.string.photo_delete_confirm_single)
-                    else stringResource(R.string.photo_delete_confirm_multiple, deleteTargets.size),
+                    else stringResource(
+                        R.string.photo_delete_confirm_multiple,
+                        pluralStringResource(R.plurals.home_photo_count, deleteTargets.size, deleteTargets.size),
+                    ),
                 )
             },
             confirmButton = {
@@ -418,7 +429,10 @@ internal fun PhotoTimeline(
             text = {
                 Text(
                     if (clearTargets.size == 1) stringResource(R.string.photo_clear_location_confirm_single)
-                    else stringResource(R.string.photo_clear_location_confirm_multiple, clearTargets.size),
+                    else stringResource(
+                        R.string.photo_clear_location_confirm_multiple,
+                        pluralStringResource(R.plurals.home_photo_count, clearTargets.size, clearTargets.size),
+                    ),
                 )
             },
             confirmButton = {
@@ -487,16 +501,22 @@ private fun DaySectionHeader(
                 ),
             )
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            modifier = Modifier.weight(1f).semantics { heading() },
-        )
-        Text(
-            text = stringResource(R.string.photo_day_count, count),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = pluralStringResource(R.plurals.photo_day_count, count, count),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -504,13 +524,16 @@ private fun DaySectionHeader(
 @Composable
 private fun GooglePhotosTile(
     photo: TripPhoto,
+    dates: JournalDates,
     managing: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     val hasLocation = photo.latitude != null && photo.longitude != null
-    val timeDescription = photo.capturedAtText ?: stringResource(R.string.photo_date_unknown)
+    val timeDescription = remember(dates, photo.capturedAtText) {
+        dates.capture(photo.capturedAtText, seconds = true)
+    } ?: stringResource(R.string.photo_date_unknown)
     val description = stringResource(
         if (hasLocation) R.string.photo_tile_description_located else R.string.photo_tile_description_unlocated,
         timeDescription,
@@ -705,13 +728,19 @@ internal fun PhotoImportStatus(state: PhotoImportState?, onCancel: () -> Unit) {
                     stringResource(R.string.photo_import_summary, result.added, result.skipped, result.failed),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (result.reconnected > 0) Text(stringResource(R.string.photo_import_reconnected, result.reconnected))
-                if (result.unsupported > 0) Text(stringResource(R.string.photo_import_unsupported, result.unsupported))
-                if (result.unreadable > 0) Text(stringResource(R.string.photo_import_unreadable, result.unreadable))
-                if (result.saveFailed > 0) Text(stringResource(R.string.photo_import_save_failed, result.saveFailed))
+                if (result.reconnected > 0) Text(pluralStringResource(R.plurals.photo_import_reconnected, result.reconnected, result.reconnected))
+                if (result.unsupported > 0) {
+                    Text(pluralStringResource(R.plurals.photo_import_unsupported, result.unsupported, result.unsupported))
+                }
+                if (result.unreadable > 0) {
+                    Text(pluralStringResource(R.plurals.photo_import_unreadable, result.unreadable, result.unreadable))
+                }
+                if (result.saveFailed > 0) {
+                    Text(pluralStringResource(R.plurals.photo_import_save_failed, result.saveFailed, result.saveFailed))
+                }
                 if (result.locationRestricted > 0) {
                     Text(
-                        stringResource(R.string.photo_import_location_restricted, result.locationRestricted),
+                        pluralStringResource(R.plurals.photo_import_location_restricted, result.locationRestricted, result.locationRestricted),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

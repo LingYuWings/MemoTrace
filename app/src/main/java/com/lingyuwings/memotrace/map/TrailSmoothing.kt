@@ -1,7 +1,6 @@
 package com.lingyuwings.memotrace.map
 
 import kotlin.math.hypot
-import kotlin.math.max
 
 /**
  * Filters raw photo-to-photo segments for cleaner map display by suppressing unplanned
@@ -148,20 +147,4 @@ private fun perpendicularDistance(p: RoutePoint, a: RoutePoint, b: RoutePoint): 
     val projLon = a.longitude + t * dx
     val projLat = a.latitude + t * dy
     return hypot(p.longitude - projLon, p.latitude - projLat)
-}
-
-internal fun formatRouteDuration(seconds: Int): String {
-    val mins = max(1, (seconds + 30) / 60)
-    val hours = mins / 60
-    val remMins = mins % 60
-    return when {
-        hours <= 0 -> "${mins} 分钟"
-        remMins == 0 -> "${hours} 小时"
-        else -> "${hours} 小时 ${remMins} 分钟"
-    }
-}
-
-internal fun formatRouteDistance(meters: Int): String = when {
-    meters < 1_000 -> "${max(1, meters)} 米"
-    else -> "%.1f 公里".format(meters / 1_000.0)
 }

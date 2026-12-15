@@ -1,7 +1,7 @@
 package com.lingyuwings.memotrace.ui
 
+import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.photo.LibraryImage
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -29,34 +29,34 @@ internal data class DragSelectionResult(
 )
 
 /**
- * Builds the album filter list with "全部照片" first, prioritizing the Camera album next and
+ * Builds the album filter list with all photos first, prioritizing the Camera album next and
  * sorting remaining folders by photo count descending (then newest cover image).
  */
 internal fun buildLibraryAlbums(
     images: List<LibraryImage>,
-    allPhotosLabel: String,
-    otherAlbumLabel: String,
+    label: (Int) -> String,
 ): List<LibraryAlbum> {
     if (images.isEmpty()) return emptyList()
     val sorted = sortLibraryImagesNewestFirst(images)
     val allAlbum = LibraryAlbum(
         key = ALL_ALBUMS_KEY,
-        displayName = allPhotosLabel,
+        displayName = label(R.string.album_all_photos),
         count = sorted.size,
         coverImage = sorted.firstOrNull(),
     )
+    val camera = label(R.string.album_camera)
     val buckets = sorted.groupBy { it.bucketId ?: UNKNOWN_ALBUM_KEY }
         .map { (bucketKey, bucketImages) ->
             val rawName = bucketImages.firstNotNullOfOrNull { it.bucketName }
             LibraryAlbum(
                 key = bucketKey,
-                displayName = friendlyAlbumName(rawName, otherAlbumLabel),
+                displayName = friendlyAlbumName(rawName, label),
                 count = bucketImages.size,
                 coverImage = bucketImages.firstOrNull(),
             )
         }
         .sortedWith(
-            compareByDescending<LibraryAlbum> { isPrimaryCameraAlbum(it.displayName) }
+            compareByDescending<LibraryAlbum> { it.displayName == camera }
                 .thenByDescending { it.count }
                 .thenByDescending { it.coverImage?.takenAtMillis ?: Long.MIN_VALUE },
         )
@@ -97,32 +97,6 @@ internal fun sortLibraryImagesNewestFirst(images: List<LibraryImage>): List<Libr
             .thenByDescending { it.takenAtMillis ?: Long.MIN_VALUE }
             .thenByDescending { it.id },
     )
-
-/**
- * Formats a gallery day header in concise Xiaomi Gallery style:
- * "今天", "昨天", "12月5日 周六" (same year), or "2025年10月18日 周六" (other years).
- */
-internal fun formatGalleryDayHeading(
-    date: LocalDate,
-    today: LocalDate = LocalDate.now(),
-): String {
-    if (date == today) return "今天"
-    if (date == today.minusDays(1)) return "昨天"
-    val weekday = when (date.dayOfWeek) {
-        DayOfWeek.MONDAY -> "周一"
-        DayOfWeek.TUESDAY -> "周二"
-        DayOfWeek.WEDNESDAY -> "周三"
-        DayOfWeek.THURSDAY -> "周四"
-        DayOfWeek.FRIDAY -> "周五"
-        DayOfWeek.SATURDAY -> "周六"
-        DayOfWeek.SUNDAY -> "周日"
-    }
-    return if (date.year == today.year) {
-        "${date.monthValue}月${date.dayOfMonth}日 $weekday"
-    } else {
-        "${date.year}年${date.monthValue}月${date.dayOfMonth}日 $weekday"
-    }
-}
 
 /**
  * Applies a slide/drag multi-selection range [anchorIndex]..[currentIndex] onto [initialSelection],
@@ -173,20 +147,18 @@ internal fun applyDragSelectionRange(
     return DragSelectionResult(selectedIds = result, hitLimit = hitLimit)
 }
 
-internal fun friendlyAlbumName(rawName: String?, fallback: String): String {
-    val clean = rawName?.trim()?.ifEmpty { null } ?: return fallback
-    return when (clean.lowercase()) {
-        "camera" -> "相机"
-        "screenshots" -> "截屏"
-        "weixin", "wechat" -> "微信"
-        "download", "downloads" -> "下载"
-        "pictures" -> "图片"
-        "dcim" -> "相册 (DCIM)"
-        "qq_images", "qq" -> "QQ"
-        "weibo" -> "微博"
-        else -> clean
+internal fun friendlyAlbumName(rawName: String?, label: (Int) -> String): String {
+    val clean = rawName?.trim()?.ifEmpty { null } ?: return label(R.string.album_other_folder)
+    val id = when (clean.lowercase()) {
+        "camera" -> R.string.album_camera
+        "screenshots" -> R.string.album_screenshots
+        "weixin", "wechat" -> R.string.album_wechat
+        "download", "downloads" -> R.string.album_downloads
+        "pictures" -> R.string.album_pictures
+        "dcim" -> R.string.album_dcim
+        "qq_images", "qq" -> R.string.album_qq
+        "weibo" -> R.string.album_weibo
+        else -> return clean
     }
+    return label(id)
 }
-
-private fun isPrimaryCameraAlbum(displayName: String): Boolean =
-    displayName == "相机" || displayName.equals("Camera", ignoreCase = true)

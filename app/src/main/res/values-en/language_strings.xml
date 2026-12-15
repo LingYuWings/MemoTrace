@@ -1,0 +1,21 @@
+<resources>
+    <string name="language_title">App language</string>
+    <string name="language_system">System default</string>
+    <string name="day_heading">%2$s, %1$s</string>
+    <string name="album_today">Today</string>
+    <string name="album_yesterday">Yesterday</string>
+    <string name="album_camera">Camera</string>
+    <string name="album_screenshots">Screenshots</string>
+    <string name="album_wechat">WeChat</string>
+    <string name="album_downloads">Downloads</string>
+    <string name="album_pictures">Pictures</string>
+    <string name="album_dcim">Camera roll (DCIM)</string>
+    <string name="album_qq">QQ</string>
+    <string name="album_weibo">Weibo</string>
+    <string name="route_kilometers">%1$.1f km</string>
+    <string name="route_meters">%1$d m</string>
+    <plurals name="trip_count">
+        <item quantity="one">%d trip</item>
+        <item quantity="other">%d trips</item>
+    </plurals>
+</resources>

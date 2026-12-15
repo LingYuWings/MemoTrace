@@ -1,5 +1,6 @@
 package com.lingyuwings.memotrace.map
 
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -60,11 +61,24 @@ class MapProviderTest {
     }
 
     @Test
+    fun mapLabelsFollowTheUiAndDoNotMixCachedGoogleTiles() {
+        val zh = MapLabelLanguage.forLocale(Locale.SIMPLIFIED_CHINESE)
+        val en = MapLabelLanguage.forLocale(Locale.UK)
+        assertEquals("zh-CN", zh.tag)
+        assertEquals("en", en.tag)
+        assertEquals(zh, MapLabelLanguage.forLocale(Locale.FRENCH))
+        // Older installations only requested Chinese tiles. Keep their existing cache usable.
+        assertEquals("google-roadmap", zh.googleSourceId)
+        assertFalse(zh.googleSourceId == en.googleSourceId)
+    }
+
+    @Test
     fun parsesGoogleTileSessionResponse() {
         val json = """{"session":"tok_123","expiry":"1999999999"}"""
-        val session = parseGoogleSessionResponse("my-key", json)
+        val session = parseGoogleSessionResponse("my-key", json, MapLabelLanguage.English)
         assertNotNull(session)
         assertEquals("tok_123", session!!.sessionToken)
+        assertEquals(MapLabelLanguage.English, session.language)
         assertEquals(
             "https://tile.googleapis.com/v1/2dtiles/12/3412/1678?session=tok_123&key=my-key",
             session.tileUrl(12, 3412, 1678),

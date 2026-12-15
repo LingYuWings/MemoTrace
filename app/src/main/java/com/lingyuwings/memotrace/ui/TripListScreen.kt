@@ -39,7 +39,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -287,6 +286,7 @@ private fun TripsTabContent(
     onRenameTrip: (Trip) -> Unit,
     onDeleteTrip: (Trip) -> Unit,
 ) {
+    val dates = rememberJournalDates()
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
@@ -319,7 +319,7 @@ private fun TripsTabContent(
                         trip = trip,
                         photoCount = count,
                         collageThumbnails = summary?.collageThumbnails.orEmpty(),
-                        dateRangeText = summary?.dateRangeText,
+                        dateRangeText = summary?.let { dates.range(it.firstDate, it.lastDate) },
                         editing = editing,
                         onOpen = { onOpenTrip(trip.id) },
                         onAddPhotos = { onAddPhotos(trip.id) },
@@ -538,8 +538,6 @@ private fun EqualTripCard(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 trip.note?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -878,7 +876,7 @@ private fun DeleteTripDialog(
         title = { Text(stringResource(R.string.home_trip_delete_confirm_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.home_trip_delete_confirm_message, trip.title, photoCount))
+                Text(pluralStringResource(R.plurals.home_trip_delete_confirm_message, photoCount, trip.title, photoCount))
                 if (failed) {
                     Text(
                         stringResource(R.string.home_trip_delete_failed),

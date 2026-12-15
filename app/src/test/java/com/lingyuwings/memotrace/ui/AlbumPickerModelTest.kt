@@ -1,14 +1,15 @@
 package com.lingyuwings.memotrace.ui
 
+import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.photo.LibraryImage
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.ZonedDateTime
 
 class AlbumPickerModelTest {
     private val zone = ZoneId.of("Asia/Shanghai")
@@ -56,15 +57,6 @@ class AlbumPickerModelTest {
     }
 
     @Test
-    fun formatsXiaomiStyleGalleryDayHeadings() {
-        val today = LocalDate.of(2026, 12, 6)
-        assertEquals("今天", formatGalleryDayHeading(today, today))
-        assertEquals("昨天", formatGalleryDayHeading(LocalDate.of(2026, 12, 5), today))
-        assertEquals("12月1日 周二", formatGalleryDayHeading(LocalDate.of(2026, 12, 1), today))
-        assertEquals("2025年10月18日 周六", formatGalleryDayHeading(LocalDate.of(2025, 10, 18), today))
-    }
-
-    @Test
     fun buildsAlbumsWithAllFirstAndCameraPrioritized() {
         val d = LocalDate.of(2026, 12, 6)
         val list = listOf(
@@ -74,7 +66,12 @@ class AlbumPickerModelTest {
             image(4L, d, 13, "cam", "Camera"),
             image(5L, d, 14, "jp", "日本旅行"),
         )
-        val albums = buildLibraryAlbums(list, allPhotosLabel = "全部照片", otherAlbumLabel = "其他")
+        val labels = mapOf(
+            R.string.album_all_photos to "全部照片",
+            R.string.album_camera to "相机",
+            R.string.album_wechat to "微信",
+        )
+        val albums = buildLibraryAlbums(list, labels::getValue)
         assertEquals(4, albums.size)
         assertEquals(ALL_ALBUMS_KEY, albums[0].key)
         assertEquals("全部照片", albums[0].displayName)

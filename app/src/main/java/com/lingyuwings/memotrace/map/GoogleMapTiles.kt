@@ -16,6 +16,7 @@ internal data class GoogleTileSession(
     val apiKey: String,
     val sessionToken: String,
     val expiryEpochSeconds: Long,
+    val language: MapLabelLanguage,
 ) {
     fun isValid(nowEpochSeconds: Long = System.currentTimeMillis() / 1000L): Boolean =
         sessionToken.isNotBlank() && nowEpochSeconds + 300L < expiryEpochSeconds
@@ -32,28 +33,32 @@ internal sealed interface GoogleTileSessionState {
 }
 
 internal object GoogleTileSessionManager {
-    private val cache = ConcurrentHashMap<String, GoogleTileSession>()
+    private val cache = ConcurrentHashMap<Pair<String, MapLabelLanguage>, GoogleTileSession>()
     private val mutex = Mutex()
 
-    suspend fun getOrCreateSession(apiKey: String): GoogleTileSessionState = withContext(Dispatchers.IO) {
+    suspend fun getOrCreateSession(
+        apiKey: String,
+        language: MapLabelLanguage,
+    ): GoogleTileSessionState = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) return@withContext GoogleTileSessionState.Failed()
-        cache[key]?.takeIf { it.isValid() }?.let { return@withContext GoogleTileSessionState.Ready(it) }
+        val cacheKey = key to language
+        cache[cacheKey]?.takeIf { it.isValid() }?.let { return@withContext GoogleTileSessionState.Ready(it) }
 
         mutex.withLock {
-            cache[key]?.takeIf { it.isValid() }?.let { return@withLock GoogleTileSessionState.Ready(it) }
-            val result = requestSession(key)
+            cache[cacheKey]?.takeIf { it.isValid() }?.let { return@withLock GoogleTileSessionState.Ready(it) }
+            val result = requestSession(key, language)
             if (result is GoogleTileSessionState.Ready) {
-                cache[key] = result.session
+                cache[cacheKey] = result.session
             }
             result
         }
     }
 
-    private fun requestSession(key: String): GoogleTileSessionState {
+    private fun requestSession(key: String, language: MapLabelLanguage): GoogleTileSessionState {
         var connection: HttpURLConnection? = null
         return try {
-            val payload = """{"mapType":"roadmap","language":"zh-CN","region":"CN"}"""
+            val payload = """{"mapType":"roadmap","language":"${language.tag}","region":"CN"}"""
             connection = (URL("$GOOGLE_CREATE_SESSION_URL?key=$key").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
@@ -68,7 +73,7 @@ internal object GoogleTileSessionManager {
             if (code !in 200..299) {
                 return GoogleTileSessionState.Failed(code)
             }
-            val parsed = parseGoogleSessionResponse(key, body)
+            val parsed = parseGoogleSessionResponse(key, body, language)
                 ?: return GoogleTileSessionState.Failed(code)
             GoogleTileSessionState.Ready(parsed)
         } catch (canceled: CancellationException) {
@@ -83,7 +88,11 @@ internal object GoogleTileSessionManager {
     }
 }
 
-internal fun parseGoogleSessionResponse(apiKey: String, json: String): GoogleTileSession? {
+internal fun parseGoogleSessionResponse(
+    apiKey: String,
+    json: String,
+    language: MapLabelLanguage,
+): GoogleTileSession? {
     val obj = parseJsonObject(json) ?: return null
     val token = obj.str("session")?.trim().orEmpty()
     if (token.isEmpty()) return null
@@ -101,5 +110,6 @@ internal fun parseGoogleSessionResponse(apiKey: String, json: String): GoogleTil
         apiKey = apiKey,
         sessionToken = token,
         expiryEpochSeconds = expiryEpoch,
+        language = language,
     )
 }

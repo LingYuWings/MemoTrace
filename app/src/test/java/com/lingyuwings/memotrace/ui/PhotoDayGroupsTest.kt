@@ -1,10 +1,10 @@
 package com.lingyuwings.memotrace.ui
 
 import com.lingyuwings.memotrace.photo.TripPhoto
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import java.time.LocalDate
 
 class PhotoDayGroupsTest {
     @Test
@@ -63,15 +63,6 @@ class PhotoDayGroupsTest {
         assertEquals(1, groups.size)
         assertEquals(LocalDate.of(2025, 1, 1), groups[0].date)
         assertEquals(listOf(2L, 1L), groups[0].photos.map { it.id })
-    }
-
-    @Test
-    fun formatsDayHeadingAndShortTime() {
-        assertEquals("2026年10月18日 周日", formatPhotoDayHeading(LocalDate.of(2026, 10, 18)))
-        assertEquals("2026年12月3日 周四", formatPhotoDayHeading(LocalDate.of(2026, 12, 3)))
-        assertEquals("09:42", formatPhotoTimeShort("2026-10-18 09:42:15"))
-        assertNull(formatPhotoTimeShort("2026-10-18"))
-        assertNull(formatPhotoTimeShort(null))
     }
 
     private fun samplePhoto(id: Long, millis: Long?, text: String?) = TripPhoto(

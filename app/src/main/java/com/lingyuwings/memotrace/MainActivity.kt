@@ -1,5 +1,6 @@
 package com.lingyuwings.memotrace
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -20,6 +21,10 @@ import com.lingyuwings.memotrace.ui.theme.MemoTraceTheme
 import com.lingyuwings.memotrace.ui.theme.ThemeMode
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase.localizedActivityContext())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val settings = getSharedPreferences("settings", MODE_PRIVATE)

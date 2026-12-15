@@ -10,7 +10,6 @@
     <string name="google_banner_tiles_fallback">Google 底图会话暂不可用（请确认已启用 Map Tiles API），已自动以 Esri 底图显示。</string>
     <string name="map_playback_seek">调整行程播放进度</string>
     <string name="map_all_days">全部日期</string>
-    <string name="map_day_short">%1$d月%2$d日</string>
     <string name="map_dismiss_notice">收起底图提示</string>
     <string name="map_cache_title">底图瓦片缓存</string>
     <string name="map_cache_size">已用 %1$s，上限 %2$d MiB。不含高德，清理不影响旅行和照片。</string>
@@ -21,6 +20,7 @@
     <string name="map_playback_next">下一站</string>
     <string name="map_playback_speed">切换播放速度，当前 %1$s</string>
     <string name="map_playback_arrival">已到达 %1$s</string>
+    <string name="map_leg_distance">连线约 %1$s</string>
     <string name="map_playback_station">%1$d/%2$d · %3$s</string>
     <string name="map_playback_play">播放</string>
     <string name="map_playback_pause">暂停</string>
@@ -29,7 +29,9 @@
     <string name="map_playback_speed_1x">1x</string>
     <string name="map_playback_speed_2x">2x</string>
     <string name="map_playback_leg_status">%1$s → %2$s</string>
-    <string name="map_playback_finished">足迹播放完成（共 %1$d 段）</string>
+    <plurals name="map_playback_finished">
+        <item quantity="other">足迹播放完成（共 %1$d 段）</item>
+    </plurals>
     <string name="map_playback_need_two_places">至少需要两个不同地点才能播放足迹动画</string>
     <string name="osm_attribution">© OpenStreetMap</string>
     <string name="esri_attribution">© Esri ArcGIS Online</string>
@@ -43,14 +45,20 @@
     <string name="map_zoom_out">缩小地图</string>
     <string name="map_fit_bounds">显示全部地点</string>
     <string name="map_fit_bounds_short">全览</string>
-    <string name="map_cluster_groups">合并 %1$d 组</string>
+    <plurals name="map_cluster_groups">
+        <item quantity="other">合并 %1$d 组</item>
+    </plurals>
     <string name="map_cluster_badge">%1$d组</string>
-    <string name="map_group_marker_description">%1$s，%2$d 张照片，点击查看该组</string>
-    <string name="map_cluster_marker_description">已合并 %1$d 个地点组，共 %2$d 张照片，点击放大拆分</string>
+    <plurals name="map_group_marker_description">
+        <item quantity="other">%1$s，%2$d 张照片，点击查看该组</item>
+    </plurals>
+    <string name="map_cluster_marker_description">%1$s，共 %2$s，点击放大拆分</string>
     <string name="place_group_default_name">地点 %1$d</string>
     <string name="place_groups_empty_title">还没有地点组</string>
     <string name="place_groups_empty_description">带有拍摄地点的照片会自动按 150 米范围合并为地点组，你可以在这里浏览和命名。</string>
-    <string name="place_groups_unlocated_hint">另有 %1$d 张照片缺少地点，前往时间线补填后会自动归入地点组。</string>
+    <plurals name="place_groups_unlocated_hint">
+        <item quantity="other">另有 %1$d 张照片缺少地点，前往时间线补填后会自动归入地点组。</item>
+    </plurals>
     <string name="place_group_rename">编辑</string>
     <string name="place_group_rename_dialog_title">编辑地点组</string>
     <string name="place_group_rename_label">地点名称</string>
@@ -58,9 +66,13 @@
     <string name="place_group_rename_clear">恢复默认名称</string>
     <string name="place_group_back_to_list">返回全部地点组</string>
     <string name="place_group_locate_on_map">在地图查看</string>
-    <string name="place_group_photo_count">%1$d 张照片</string>
+    <plurals name="place_group_photo_count">
+        <item quantity="other">%1$d 张照片</item>
+    </plurals>
     <string name="place_group_clear_location">清除本组定位</string>
-    <string name="place_group_clear_location_confirm">清除「%1$s」内 %2$d 张照片的定位信息？照片仍保留在时间线中，但会从地图移除。</string>
+    <plurals name="place_group_clear_location_confirm">
+        <item quantity="other">清除「%1$s」内 %2$d 张照片的定位信息？照片仍保留在时间线中，但会从地图移除。</item>
+    </plurals>
     <string name="amap_photo_number">照片 %1$d</string>
     <string name="amap_marker_photo_title">地点照片</string>
     <string name="amap_marker_index">%1$d / %2$d</string>

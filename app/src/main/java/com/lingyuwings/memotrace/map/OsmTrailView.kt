@@ -40,7 +40,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -48,7 +50,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -241,7 +242,7 @@ internal fun OsmTrailView(
             zoom = next.zoom.coerceIn(OSM_MIN_ZOOM, OSM_MAX_ZOOM)
         }
 
-        val activeSourceId = if (googleTileSession != null) "google-roadmap" else tileSource.cacheDirName
+        val activeSourceId = googleTileSession?.language?.googleSourceId ?: tileSource.cacheDirName
         val centerWorld = wgs84ToWorldPixel(center, zoom, tileSizePx)
         val topLeftX = centerWorld.x - widthPx / 2.0
         val topLeftY = centerWorld.y - heightPx / 2.0
@@ -487,12 +488,16 @@ private fun MapClusterMarkerCard(
     val label = if (single != null) {
         single.customName ?: stringResource(R.string.place_group_default_name, single.index)
     } else {
-        stringResource(R.string.map_cluster_groups, cluster.groups.size)
+        pluralStringResource(R.plurals.map_cluster_groups, cluster.groups.size, cluster.groups.size)
     }
     val description = if (single != null) {
-        stringResource(R.string.map_group_marker_description, label, single.photos.size)
+        pluralStringResource(R.plurals.map_group_marker_description, single.photos.size, label, single.photos.size)
     } else {
-        stringResource(R.string.map_cluster_marker_description, cluster.groups.size, cluster.totalPhotos)
+        stringResource(
+            R.string.map_cluster_marker_description,
+            label,
+            pluralStringResource(R.plurals.home_photo_count, cluster.totalPhotos, cluster.totalPhotos),
+        )
     }
 
     Column(
