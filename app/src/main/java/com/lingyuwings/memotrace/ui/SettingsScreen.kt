@@ -2,6 +2,8 @@ package com.lingyuwings.memotrace.ui
 
 import android.content.Context
 import android.text.format.Formatter
+import androidx.activity.compose.LocalActivity
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,19 +49,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.lingyuwings.memotrace.AppLanguage
 import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.appLanguage
 import com.lingyuwings.memotrace.map.AMAP_SDK_INCLUDED
 import com.lingyuwings.memotrace.map.MAP_CACHE_LIMIT_MIB
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.map.mapCacheBytes
 import com.lingyuwings.memotrace.map.maskMapApiKey
+import com.lingyuwings.memotrace.selectLanguage
 import com.lingyuwings.memotrace.ui.theme.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,14 +151,20 @@ internal fun SettingsContent(
                 Column(modifier = Modifier.selectableGroup()) {
                     ThemeMode.entries.forEachIndexed { index, option ->
                         if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                        ThemeOption(
-                            option = option,
+                        PreferenceOption(
+                            label = when (option) {
+                                ThemeMode.System -> R.string.settings_theme_system
+                                ThemeMode.Light -> R.string.settings_theme_light
+                                ThemeMode.Dark -> R.string.settings_theme_dark
+                            },
                             selected = option == themeMode,
                             onSelect = { onThemeModeChange(option) },
                         )
                     }
                 }
             }
+
+            LanguageSetting()
 
             SettingsSection(title = stringResource(R.string.settings_map)) {
                 Row(
@@ -411,12 +424,25 @@ private fun SettingsSection(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun ThemeOption(option: ThemeMode, selected: Boolean, onSelect: () -> Unit) {
-    val label = when (option) {
-        ThemeMode.System -> R.string.settings_theme_system
-        ThemeMode.Light -> R.string.settings_theme_light
-        ThemeMode.Dark -> R.string.settings_theme_dark
+internal fun LanguageSetting() {
+    val activity = LocalActivity.current ?: return
+    var current by remember(activity) { mutableStateOf(activity.appLanguage()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { current = activity.appLanguage() }
+    SettingsSection(title = stringResource(R.string.language_title)) {
+        Column(Modifier.selectableGroup()) {
+            AppLanguage.entries.forEachIndexed { index, option ->
+                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                PreferenceOption(option.label, current == option) {
+                    activity.selectLanguage(option)
+                    current = option
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun PreferenceOption(@StringRes label: Int, selected: Boolean, onSelect: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth()
             .heightIn(min = 54.dp)

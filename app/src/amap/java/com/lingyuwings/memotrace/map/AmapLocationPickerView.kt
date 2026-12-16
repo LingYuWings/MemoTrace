@@ -31,7 +31,6 @@ import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.TextureMapView
 import com.amap.api.maps.model.BitmapDescriptorFactory
 import com.amap.api.maps.model.CameraPosition
-import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.MarkerOptions
 import com.lingyuwings.memotrace.R
 
@@ -237,6 +236,7 @@ private class AmapPickerController(
         try {
             if (dark != useDark) {
                 aMap.mapType = if (useDark) AMap.MAP_TYPE_NIGHT else AMap.MAP_TYPE_NORMAL
+                aMap.applyLabelLanguage(context)
                 dark = useDark
             }
             if (drawnGroups != groups) {

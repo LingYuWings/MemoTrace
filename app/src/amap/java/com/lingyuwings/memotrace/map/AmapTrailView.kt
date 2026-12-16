@@ -265,6 +265,7 @@ private class AmapTrailController(
             val paletteChanged = markerPalette != newMarkerPalette
             if (themeChanged) {
                 map.mapType = if (useDarkMap) AMap.MAP_TYPE_NIGHT else AMap.MAP_TYPE_NORMAL
+                map.applyLabelLanguage(context)
                 dark = useDarkMap
             }
             markerPalette = newMarkerPalette

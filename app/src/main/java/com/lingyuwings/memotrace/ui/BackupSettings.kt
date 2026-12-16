@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -87,8 +88,13 @@ internal fun BackupSettings(controller: BackupController) {
             )
             is BackupState.Message -> stringResource(current.text)
             is BackupState.Completed -> with(current.result) {
-                if (current.export) stringResource(R.string.backup_export_success, trips, photos)
-                else stringResource(R.string.backup_restore_success, trips, photos, skipped)
+                val tripCount = pluralStringResource(R.plurals.trip_count, trips, trips)
+                val photoCount = pluralStringResource(R.plurals.home_photo_count, photos, photos)
+                if (current.export) stringResource(R.string.backup_export_success, tripCount, photoCount)
+                else stringResource(
+                    R.string.backup_restore_success, tripCount, photoCount,
+                    pluralStringResource(R.plurals.trip_count, skipped, skipped),
+                )
             }
         }
         if (message != null) {

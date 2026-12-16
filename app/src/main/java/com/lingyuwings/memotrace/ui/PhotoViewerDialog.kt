@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -65,11 +66,13 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -365,7 +368,8 @@ private fun ZoomablePhotoPage(
         if (fullBitmap != null) {
             Image(
                 bitmap = fullBitmap,
-                contentDescription = photo.capturedAtText ?: stringResource(R.string.photo_date_unknown),
+                contentDescription = rememberJournalDates().capture(photo.capturedAtText, seconds = true)
+                    ?: stringResource(R.string.photo_date_unknown),
                 contentScale = ContentScale.Fit,
                 modifier = transformModifier,
             )
@@ -388,15 +392,7 @@ private fun ViewerTopBar(
     onBack: () -> Unit,
     onOpenInfo: () -> Unit,
 ) {
-    val headerDate = remember(photo.capturedAtText) {
-        val date = parsePhotoDate(photo.capturedAtText)
-        val time = formatPhotoTimeShort(photo.capturedAtText)
-        when {
-            date != null && time != null -> "${date.year}年${date.monthValue}月${date.dayOfMonth}日 $time"
-            date != null -> "${date.year}年${date.monthValue}月${date.dayOfMonth}日"
-            else -> null
-        }
-    }
+    val headerDate = rememberJournalDates().capture(photo.capturedAtText)
 
     Box(
         modifier = Modifier
@@ -428,7 +424,7 @@ private fun ViewerTopBar(
                     text = headerDate ?: stringResource(R.string.photo_date_unknown),
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -449,7 +445,7 @@ private fun ViewerTopBar(
 }
 
 @Composable
-private fun ViewerBottomBar(
+internal fun ViewerBottomBar(
     photo: TripPhoto,
     onOpenInfo: () -> Unit,
     onEditLocation: () -> Unit,
@@ -468,10 +464,9 @@ private fun ViewerBottomBar(
             .navigationBarsPadding()
             .padding(horizontal = 8.dp, vertical = 10.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
+            maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 2 else 4,
         ) {
             ViewerActionButton(
                 iconRes = R.drawable.ic_info,
@@ -504,18 +499,19 @@ private fun ViewerBottomBar(
 }
 
 @Composable
-private fun ViewerActionButton(
+private fun RowScope.ViewerActionButton(
     iconRes: Int,
     label: String,
     onClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier
+            .weight(1f)
             .clip(MaterialTheme.shapes.medium)
             .clickable(role = Role.Button, onClick = onClick)
             .widthIn(min = 48.dp)
             .heightIn(min = 52.dp)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -529,8 +525,7 @@ private fun ViewerActionButton(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -549,17 +544,7 @@ private fun PhotoInfoSheetContent(
         }
     }
 
-    val date = remember(photo.capturedAtText) { parsePhotoDate(photo.capturedAtText) }
-    val timeTitle = remember(photo.capturedAtText, date) {
-        val raw = photo.capturedAtText
-        when {
-            date != null && raw != null && raw.length >= 19 ->
-                "${formatPhotoDayHeading(date)} · ${raw.substring(11, 19)}"
-            date != null -> formatPhotoDayHeading(date)
-            raw != null -> raw
-            else -> null
-        }
-    }
+    val timeTitle = rememberJournalDates().capture(photo.capturedAtText, includeWeekday = true, seconds = true)
     var editingNote by rememberSaveable(photo.id) { mutableStateOf(false) }
     if (editingNote) PhotoNoteDialog(photo, journal) { editingNote = false }
 

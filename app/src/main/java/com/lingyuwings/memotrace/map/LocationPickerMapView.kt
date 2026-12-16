@@ -36,7 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -99,7 +98,7 @@ internal fun OsmLocationPickerView(
     ) {
         val widthPx = constraints.maxWidth.toDouble().coerceAtLeast(1.0)
         val heightPx = constraints.maxHeight.toDouble().coerceAtLeast(1.0)
-        val activeSourceId = if (googleTileSession != null) "google-roadmap" else tileSource.cacheDirName
+        val activeSourceId = googleTileSession?.language?.googleSourceId ?: tileSource.cacheDirName
         val centerWorld = wgs84ToWorldPixel(center, zoom, tileSizePx)
         val topLeftX = centerWorld.x - widthPx / 2.0
         val topLeftY = centerWorld.y - heightPx / 2.0

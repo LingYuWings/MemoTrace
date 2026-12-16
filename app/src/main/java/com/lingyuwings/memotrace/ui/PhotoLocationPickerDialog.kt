@@ -32,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,13 +49,13 @@ import androidx.compose.ui.window.DialogProperties
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.AMAP_SDK_INCLUDED
 import com.lingyuwings.memotrace.map.AmapLocationPickerView
-import com.lingyuwings.memotrace.map.GoogleTileSessionManager
 import com.lingyuwings.memotrace.map.GoogleTileSessionState
 import com.lingyuwings.memotrace.map.MapProvider
 import com.lingyuwings.memotrace.map.OsmLocationPickerView
 import com.lingyuwings.memotrace.map.PhotoPlaceGroup
 import com.lingyuwings.memotrace.map.Wgs84
 import com.lingyuwings.memotrace.map.distanceBetween
+import com.lingyuwings.memotrace.map.rememberGoogleTileSession
 import com.lingyuwings.memotrace.map.rememberNetworkAvailable
 import com.lingyuwings.memotrace.photo.TripPhoto
 import kotlinx.coroutines.CancellationException
@@ -106,18 +106,7 @@ internal fun PhotoLocationPickerDialog(
         !amapFailed
     val useGoogle = onlineMapEnabled && mapProvider == MapProvider.Google && apiKey.isNotBlank() && online
 
-    val googleTileState by produceState<GoogleTileSessionState>(
-        initialValue = GoogleTileSessionState.Idle,
-        useGoogle,
-        apiKey,
-    ) {
-        if (useGoogle) {
-            value = GoogleTileSessionState.Loading
-            value = GoogleTileSessionManager.getOrCreateSession(apiKey)
-        } else {
-            value = GoogleTileSessionState.Idle
-        }
-    }
+    val googleTileState = rememberGoogleTileSession(useGoogle, apiKey)
     val activeGoogleSession = (googleTileState as? GoogleTileSessionState.Ready)?.session
 
     val parsedLocation = if (manualExpanded) {
@@ -143,7 +132,10 @@ internal fun PhotoLocationPickerDialog(
     }
 
     val titleText = when {
-        targets.size > 1 -> stringResource(R.string.photo_batch_location_title, targets.size)
+        targets.size > 1 -> stringResource(
+            R.string.photo_batch_location_title,
+            pluralStringResource(R.plurals.home_photo_count, targets.size, targets.size),
+        )
         anyTargetHasLocation -> stringResource(R.string.photo_edit_location)
         else -> stringResource(R.string.photo_location_missing)
     }
@@ -293,8 +285,8 @@ internal fun PhotoLocationPickerDialog(
                                         onClick = { jumpToCoordinate(group.center) },
                                         label = {
                                             Text(
-                                                text = stringResource(
-                                                    R.string.photo_picker_group_chip,
+                                                text = pluralStringResource(
+                                                    R.plurals.photo_picker_group_chip, group.photos.size,
                                                     label,
                                                     group.photos.size,
                                                 ),

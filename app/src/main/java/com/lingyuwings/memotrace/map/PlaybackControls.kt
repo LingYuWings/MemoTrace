@@ -32,7 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -42,12 +44,15 @@ import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.ui.PhotoThumbnail
-import com.lingyuwings.memotrace.ui.formatPhotoDayHeading
+import com.lingyuwings.memotrace.ui.formatRouteDistance
 import com.lingyuwings.memotrace.ui.parsePhotoDate
+import com.lingyuwings.memotrace.ui.rememberJournalDates
 import java.time.LocalDate
+import kotlin.math.roundToInt
 
 @Composable
 internal fun TrailDayFilter(days: List<LocalDate>, selected: LocalDate?, onSelect: (LocalDate?) -> Unit) {
+    val dates = rememberJournalDates()
     val multipleYears = days.first().year != days.last().year
     LazyRow(
         state = rememberLazyListState(initialFirstVisibleItemIndex = days.indexOf(selected) + 1),
@@ -63,13 +68,13 @@ internal fun TrailDayFilter(days: List<LocalDate>, selected: LocalDate?, onSelec
             )
         }
         items(days, key = { it.toEpochDay() }) { date ->
-            val heading = formatPhotoDayHeading(date)
+            val heading = dates.heading(date)
             FilterChip(
                 selected = date == selected,
                 onClick = { onSelect(date) },
                 label = {
                     Text(
-                        if (multipleYears) heading else stringResource(R.string.map_day_short, date.monthValue, date.dayOfMonth),
+                        if (multipleYears) heading else dates.monthDay(date),
                         modifier = Modifier.semantics { contentDescription = heading },
                     )
                 },
@@ -92,6 +97,7 @@ internal fun PlaybackHudBar(
     onToggleSpeed: () -> Unit,
     onStop: () -> Unit,
 ) {
+    val dates = rememberJournalDates()
     val interaction = remember { MutableInteractionSource() }
     val finishSeek by rememberUpdatedState(onSeekFinished)
     LaunchedEffect(interaction) {
@@ -114,7 +120,7 @@ internal fun PlaybackHudBar(
                     } ?: frame.toLabel
                     val headline = when {
                         frame.elapsedMs == 0L -> frame.fromLabel
-                        frame.finished -> stringResource(R.string.map_playback_finished, frame.totalLegs)
+                        frame.finished -> pluralStringResource(R.plurals.map_playback_finished, frame.totalLegs, frame.totalLegs)
                         frame.atStop -> stringResource(R.string.map_playback_arrival, station)
                         else -> stringResource(R.string.map_playback_leg_status, frame.fromLabel, frame.toLabel)
                     }
@@ -125,17 +131,29 @@ internal fun PlaybackHudBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val date = remember(stationPhoto?.capturedAtText) { parsePhotoDate(stationPhoto?.capturedAtText) }
-                    val dateLabel = date?.toString() ?: stringResource(R.string.photo_date_unknown)
+                    val dateLabel = remember(dates, stationPhoto?.capturedAtText) {
+                        parsePhotoDate(stationPhoto?.capturedAtText)?.let(dates::date)
+                    } ?: stringResource(R.string.photo_date_unknown)
+                    val resources = LocalContext.current.resources
+                    val distance = remember(dates, frame.legDistanceMeters) {
+                        frame.legDistanceMeters.takeIf { it.isFinite() && it > 0 }?.let {
+                            resources.getString(R.string.map_leg_distance, resources.formatRouteDistance(it.roundToInt()))
+                        }
+                    }
                     val caption = stringResource(
                         R.string.map_playback_station, frame.currentLegIndex + 1, frame.totalLegs, dateLabel,
                     )
                     val note = group?.note ?: stationPhoto?.note
                     Text(
-                        listOfNotNull(caption, station.takeIf { frame.finished }, note).joinToString(" · "),
+                        listOfNotNull(
+                            caption,
+                            station.takeIf { frame.finished },
+                            distance.takeUnless { frame.atStop || frame.finished },
+                            note,
+                        ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

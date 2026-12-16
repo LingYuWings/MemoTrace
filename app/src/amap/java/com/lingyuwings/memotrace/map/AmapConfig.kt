@@ -1,6 +1,7 @@
 package com.lingyuwings.memotrace.map
 
 import android.content.Context
+import com.amap.api.maps.AMap
 import com.amap.api.maps.CoordinateConverter
 import com.amap.api.maps.MapsInitializer
 import com.amap.api.maps.model.LatLng
@@ -28,6 +29,16 @@ fun revokeAmapConsent(context: Context) {
     sdkConsentGranted = false
     val application = context.applicationContext
     MapsInitializer.updatePrivacyAgree(application, false)
+}
+
+/** Some map styles do not offer translated labels. Keep the map usable in that case. */
+internal fun AMap.applyLabelLanguage(context: Context) {
+    val language = MapLabelLanguage.forLocale(context.resources.configuration.locales[0])
+    try {
+        setMapLanguage(if (language == MapLabelLanguage.English) AMap.ENGLISH else AMap.CHINESE)
+    } catch (_: RuntimeException) {
+        // Leave the SDK's default labels in place.
+    }
 }
 
 internal fun Wgs84.toAmapCoordinate(context: Context): LatLng =

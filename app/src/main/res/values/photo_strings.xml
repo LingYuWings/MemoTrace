@@ -6,7 +6,9 @@
     <string name="photo_date_unknown">时间未知</string>
     <string name="photo_zone_unknown">时区未知</string>
     <string name="photo_coordinates">%1$.5f, %2$.5f</string>
-    <string name="photo_day_count">%d 张</string>
+    <plurals name="photo_day_count">
+        <item quantity="other">%d 张</item>
+    </plurals>
     <string name="photo_location_unknown">未读取到位置</string>
     <string name="photo_tile_description_located">照片，%1$s，已有地点</string>
     <string name="photo_tile_description_unlocated">照片，%1$s，未读取到位置</string>
@@ -33,11 +35,11 @@
     <string name="photo_delete_short">删除</string>
     <string name="photo_delete_confirm_title">移除照片</string>
     <string name="photo_delete_confirm_single">从本次旅行中移除这张照片？系统相册中的原图不会被删除。</string>
-    <string name="photo_delete_confirm_multiple">从本次旅行中移除选中的 %1$d 张照片？系统相册中的原图不会被删除。</string>
+    <string name="photo_delete_confirm_multiple">从本次旅行中移除选中的 %1$s？系统相册中的原图不会被删除。</string>
     <string name="photo_clear_location">清除定位</string>
     <string name="photo_clear_location_confirm_title">清除定位信息</string>
     <string name="photo_clear_location_confirm_single">清除这张照片的坐标信息？照片仍会保留在相册中，但不再显示在地图上。</string>
-    <string name="photo_clear_location_confirm_multiple">清除选中的 %1$d 张照片的坐标信息？照片仍会保留在相册中，但不再显示在地图上。</string>
+    <string name="photo_clear_location_confirm_multiple">清除选中的 %1$s 的坐标信息？照片仍会保留在相册中，但不再显示在地图上。</string>
     <string name="photo_manage_done">完成</string>
     <string name="photo_select_all">全选</string>
     <string name="photo_deselect_all">取消全选</string>
@@ -50,15 +52,17 @@
     <string name="photo_location_missing">补填地点</string>
     <string name="photo_edit_location">编辑地点</string>
     <string name="photo_batch_set_location">批量设置地点</string>
-    <string name="photo_batch_location_title">批量设置地点（%1$d 张）</string>
+    <string name="photo_batch_location_title">批量设置地点（%1$s）</string>
     <string name="photo_picker_map_hint">拖动地图将准星对准拍摄地点</string>
     <string name="photo_picker_reuse_group_heading">或归入已有地点</string>
-    <string name="photo_picker_group_chip">%1$s · %2$d张</string>
+    <plurals name="photo_picker_group_chip">
+        <item quantity="other">%1$s · %2$d张</item>
+    </plurals>
     <string name="photo_picker_selected_wgs84">WGS84：%1$.6f, %2$.6f</string>
     <string name="photo_picker_manual_input">手动输入</string>
     <string name="photo_picker_hide_manual">收起输入</string>
     <string name="photo_location_saved_single">已更新照片地点</string>
-    <string name="photo_location_saved_multiple">已为 %1$d 张照片设置地点</string>
+    <string name="photo_location_saved_multiple">已为 %1$s 设置地点</string>
     <string name="photo_latitude">纬度</string>
     <string name="photo_longitude">经度</string>
     <string name="photo_wgs84">请输入 WGS84 经纬度</string>
@@ -67,14 +71,24 @@
     <string name="photo_import_cancel">取消导入</string>
     <string name="photo_import_stopping">正在停止导入…</string>
     <string name="photo_import_cancelled">已取消导入。已保存的照片会保留，重新导入时将跳过重复照片。</string>
-    <string name="photo_import_reconnected">已重新关联 %1$d 张原图</string>
+    <plurals name="photo_import_reconnected">
+        <item quantity="other">已重新关联 %1$d 张原图</item>
+    </plurals>
     <string name="photo_importing_progress">正在导入照片 %1$d / %2$d</string>
     <string name="photo_import_summary">已添加 %1$d 张 · 跳过 %2$d 张 · 失败 %3$d 张</string>
     <string name="photo_import_failed">导入暂未完成，请重试</string>
-    <string name="photo_import_unsupported">不支持的图片 %d 张</string>
-    <string name="photo_import_unreadable">无法读取 %d 张</string>
-    <string name="photo_import_save_failed">无法保存 %d 张</string>
-    <string name="photo_import_location_restricted">%d 张未读到位置，可能被系统隐藏。授予相册与照片位置权限后从相册重新添加，或手动补填。</string>
+    <plurals name="photo_import_unsupported">
+        <item quantity="other">不支持的图片 %d 张</item>
+    </plurals>
+    <plurals name="photo_import_unreadable">
+        <item quantity="other">无法读取 %d 张</item>
+    </plurals>
+    <plurals name="photo_import_save_failed">
+        <item quantity="other">无法保存 %d 张</item>
+    </plurals>
+    <plurals name="photo_import_location_restricted">
+        <item quantity="other">%d 张未读到位置，可能被系统隐藏。授予相册与照片位置权限后从相册重新添加，或手动补填。</item>
+    </plurals>
 
     <string name="album_title">选择照片</string>
     <string name="album_all_photos">全部照片</string>

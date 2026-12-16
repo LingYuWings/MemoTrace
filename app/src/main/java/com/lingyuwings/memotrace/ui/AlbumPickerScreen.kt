@@ -92,6 +92,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -108,17 +109,16 @@ import com.lingyuwings.memotrace.photo.LibraryAccess
 import com.lingyuwings.memotrace.photo.LibraryImage
 import com.lingyuwings.memotrace.photo.MediaAccess
 import com.lingyuwings.memotrace.photo.loadLibraryImages
+import java.io.IOException
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import kotlin.math.abs
 
 /**
  * In-app photo library browser. Unlike the system photo picker, URIs selected here are
@@ -192,9 +192,9 @@ internal fun AlbumPickerScreen(
     }
 
     val allPhotosLabel = stringResource(R.string.album_all_photos)
-    val otherAlbumLabel = stringResource(R.string.album_other_folder)
-    val albums = remember(images, allPhotosLabel, otherAlbumLabel) {
-        buildLibraryAlbums(images.orEmpty(), allPhotosLabel, otherAlbumLabel)
+    val dates = rememberJournalDates()
+    val albums = remember(images, context, allPhotosLabel) {
+        buildLibraryAlbums(images.orEmpty(), context::getString)
     }
     val activeAlbum = remember(albums, activeAlbumKey) {
         albums.firstOrNull { it.key == activeAlbumKey } ?: albums.firstOrNull()
@@ -476,7 +476,7 @@ internal fun AlbumPickerScreen(
                                 contentType = "gallery_day_header",
                             ) {
                                 GalleryDayHeader(
-                                    title = group.date?.let { formatGalleryDayHeading(it, today) }
+                                    title = group.date?.let { dates.galleryHeading(it, today) }
                                         ?: stringResource(R.string.album_date_unknown),
                                     count = group.images.size,
                                     allSelected = dayAllSelected,
@@ -507,6 +507,7 @@ internal fun AlbumPickerScreen(
                                 AlbumCell(
                                     image = image,
                                     selectionOrder = orderNumber,
+                                    dates = dates,
                                     onToggle = {
                                         if (dragActive || SystemClock.uptimeMillis() - lastDragEndUptimeMs < 120L) {
                                             return@AlbumCell
@@ -611,7 +612,7 @@ private fun GalleryDayHeader(
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                text = stringResource(R.string.photo_day_count, count),
+                text = pluralStringResource(R.plurals.photo_day_count, count, count),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.CenterVertically),
@@ -689,7 +690,7 @@ private fun AlbumFolderSheetContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = stringResource(R.string.photo_day_count, album.count),
+                            text = pluralStringResource(R.plurals.photo_day_count, album.count, album.count),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -759,11 +760,10 @@ private fun AccessNotice(message: String, action: String, onAction: () -> Unit) 
     }
 }
 
-private val dateFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm")
-
 @Composable
 private fun AlbumCell(
     image: LibraryImage,
+    dates: JournalDates,
     selectionOrder: Int?,
     onToggle: () -> Unit,
 ) {
@@ -771,7 +771,7 @@ private fun AlbumCell(
     val description = image.takenAtMillis?.let {
         stringResource(
             R.string.album_photo_description,
-            dateFormatter.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())),
+            dates.dateTime(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime()),
         )
     } ?: stringResource(R.string.album_photo_date_unknown)
     val inset by animateDpAsState(targetValue = if (isSelected) 7.dp else 0.dp, label = "picker tile inset")

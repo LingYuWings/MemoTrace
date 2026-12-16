@@ -1,0 +1,14 @@
+<resources>
+    <string name="trip_note">Trip description (optional)</string>
+    <string name="place_note">Place note (optional)</string>
+    <string name="place_stay">%1$s to %2$s · %3$s here</string>
+    <string name="stay_under_minute">Under a minute</string>
+    <string name="stay_minutes">%1$d min</string>
+    <string name="stay_hours">%1$d hr</string>
+    <string name="stay_hours_minutes">%1$d hr %2$d min</string>
+    <string name="photo_note">Photo note (optional)</string>
+    <string name="photo_journal">Note and trip cover</string>
+    <string name="photo_cover">Use as trip cover</string>
+    <string name="current_cover">Current cover</string>
+    <string name="journal_failed">Could not save your changes. Try again.</string>
+</resources>

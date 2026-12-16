@@ -124,16 +124,6 @@ class TrailSmoothingTest {
         assertTrue(smoothed.size in 4..6)
     }
 
-    @Test
-    fun formatsRouteDurationAndDistance() {
-        assertEquals("1 分钟", formatRouteDuration(20))
-        assertEquals("25 分钟", formatRouteDuration(1_500))
-        assertEquals("1 小时", formatRouteDuration(3_600))
-        assertEquals("1 小时 15 分钟", formatRouteDuration(4_500))
-        assertEquals("420 米", formatRouteDistance(420))
-        assertEquals("3.5 公里", formatRouteDistance(3_500))
-    }
-
     private fun samplePhoto(id: Long, millis: Long, lat: Double, lon: Double) = TripPhoto(
         tripId = 1L,
         sourceUri = "content://media/$id",

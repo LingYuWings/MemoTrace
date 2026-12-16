@@ -57,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -74,6 +75,7 @@ import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.photo.photoThumbnailFile
 import com.lingyuwings.memotrace.ui.parsePhotoDate
+import com.lingyuwings.memotrace.ui.rememberJournalDates
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -132,18 +134,7 @@ internal fun TrailMapScreen(
     val useAmap = requestAmap && amapAnchors != null && mapState != MapLoadState.Failed
     val useGoogle = hasLocations && onlineMapEnabled && mapProvider == MapProvider.Google && apiKey.isNotBlank() && online
 
-    val googleTileState by produceState<GoogleTileSessionState>(
-        initialValue = GoogleTileSessionState.Idle,
-        useGoogle,
-        apiKey,
-    ) {
-        if (useGoogle) {
-            value = GoogleTileSessionState.Loading
-            value = GoogleTileSessionManager.getOrCreateSession(apiKey)
-        } else {
-            value = GoogleTileSessionState.Idle
-        }
-    }
+    val googleTileState = rememberGoogleTileSession(useGoogle, apiKey)
     val activeGoogleSession = (googleTileState as? GoogleTileSessionState.Ready)?.session
 
     val displaySegments = trail.segments
@@ -381,6 +372,16 @@ internal fun TrailMapScreen(
             },
         )
     }
+}
+
+@Composable
+internal fun rememberGoogleTileSession(enabled: Boolean, apiKey: String): GoogleTileSessionState {
+    if (!enabled) return GoogleTileSessionState.Idle
+    val language = MapLabelLanguage.forLocale(LocalConfiguration.current.locales[0])
+    return produceState<GoogleTileSessionState>(GoogleTileSessionState.Loading, apiKey, language) {
+        value = GoogleTileSessionState.Loading
+        value = GoogleTileSessionManager.getOrCreateSession(apiKey, language)
+    }.value
 }
 
 @Composable
@@ -647,7 +648,10 @@ private fun MarkerPhotoSheet(
             thumbnail?.let {
                 Image(it, stringResource(R.string.amap_photo_number, index + 1), Modifier.fillMaxWidth().heightIn(max = 280.dp))
             }
-            Text(photo.capturedAtText ?: stringResource(R.string.amap_photo_time_missing))
+            Text(
+                rememberJournalDates().capture(photo.capturedAtText, seconds = true)
+                    ?: stringResource(R.string.amap_photo_time_missing),
+            )
             if (photos.size > 1) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { page = index - 1 }, enabled = index > 0) {

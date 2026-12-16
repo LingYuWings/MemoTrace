@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +67,7 @@ internal fun PlaceGroupsScreen(
     selectionResetNonce: Int = 0,
 ) {
     val context = LocalContext.current
+    val dates = rememberJournalDates()
     var renamingKey by rememberSaveable { mutableStateOf<String?>(null) }
     var clearingGroupKey by rememberSaveable { mutableStateOf<String?>(null) }
     var clearing by remember { mutableStateOf(false) }
@@ -119,6 +121,7 @@ internal fun PlaceGroupsScreen(
             items(groups, key = { it.key }) { group ->
                 PlaceGroupCard(
                     group = group,
+                    dates = dates,
                     onOpen = { onSelectGroup(group.key) },
                     onRename = { renamingKey = group.key },
                 )
@@ -135,7 +138,7 @@ internal fun PlaceGroupsScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = stringResource(R.string.place_groups_unlocated_hint, unlocatedCount),
+                                text = pluralStringResource(R.plurals.place_groups_unlocated_hint, unlocatedCount, unlocatedCount),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -165,7 +168,7 @@ internal fun PlaceGroupsScreen(
             onDismissRequest = { if (!clearing) clearingGroupKey = null },
             title = { Text(stringResource(R.string.place_group_clear_location)) },
             text = {
-                Text(stringResource(R.string.place_group_clear_location_confirm, displayName, clearingGroup.photos.size))
+                Text(pluralStringResource(R.plurals.place_group_clear_location_confirm, clearingGroup.photos.size, displayName, clearingGroup.photos.size))
             },
             confirmButton = {
                 Button(
@@ -202,11 +205,12 @@ internal fun PlaceGroupsScreen(
 @Composable
 private fun PlaceGroupCard(
     group: PhotoPlaceGroup,
+    dates: JournalDates,
     onOpen: () -> Unit,
     onRename: () -> Unit,
 ) {
     val displayName = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
-    val firstDate = group.photos.firstNotNullOfOrNull { it.capturedAtText }
+    val firstDate = group.photos.firstNotNullOfOrNull { parsePhotoDate(it.capturedAtText) }
     Card(
         onClick = onOpen,
         modifier = Modifier.fillMaxWidth(),
@@ -235,8 +239,8 @@ private fun PlaceGroupCard(
                 )
                 Text(
                     text = listOfNotNull(
-                        stringResource(R.string.place_group_photo_count, group.photos.size),
-                        firstDate?.take(10),
+                        pluralStringResource(R.plurals.place_group_photo_count, group.photos.size, group.photos.size),
+                        firstDate?.let(dates::date),
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -276,6 +280,7 @@ private fun PlaceGroupDetailView(
     modifier: Modifier = Modifier,
 ) {
     val displayName = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
+    val dates = rememberJournalDates()
     BoxWithConstraints(modifier.fillMaxSize()) {
         val headerMaxHeight = maxHeight * 0.6f
         Column(Modifier.fillMaxSize()) {
@@ -303,7 +308,7 @@ private fun PlaceGroupDetailView(
                     )
                     Text(
                         text = listOf(
-                            stringResource(R.string.place_group_photo_count, group.photos.size),
+                            pluralStringResource(R.plurals.place_group_photo_count, group.photos.size, group.photos.size),
                             stringResource(R.string.photo_coordinates, group.center.latitude, group.center.longitude),
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
@@ -314,7 +319,12 @@ private fun PlaceGroupDetailView(
                     }
                     group.stay?.let { stay ->
                         Text(
-                            stringResource(R.string.place_stay, stay.start, stay.end, stayDuration(stay.minutes)),
+                            stringResource(
+                                R.string.place_stay,
+                                dates.capture(stay.start, seconds = true) ?: stringResource(R.string.photo_date_unknown),
+                                dates.capture(stay.end, seconds = true) ?: stringResource(R.string.photo_date_unknown),
+                                LocalContext.current.resources.formatStayDuration(stay.minutes),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -345,14 +355,6 @@ private fun PlaceGroupDetailView(
             )
         }
     }
-}
-
-@Composable
-private fun stayDuration(minutes: Long): String = when {
-    minutes < 1 -> stringResource(R.string.stay_under_minute)
-    minutes < 60 -> stringResource(R.string.stay_minutes, minutes)
-    minutes % 60 == 0L -> stringResource(R.string.stay_hours, minutes / 60)
-    else -> stringResource(R.string.stay_hours_minutes, minutes / 60, minutes % 60)
 }
 
 @Composable

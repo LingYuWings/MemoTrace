@@ -1,0 +1,22 @@
+<resources>
+    <string name="language_zh" translatable="false">简体中文</string>
+    <string name="language_en" translatable="false">English</string>
+    <string name="language_title">应用语言</string>
+    <string name="language_system">跟随系统</string>
+    <string name="day_heading">%1$s %2$s</string>
+    <string name="album_today">今天</string>
+    <string name="album_yesterday">昨天</string>
+    <string name="album_camera">相机</string>
+    <string name="album_screenshots">截屏</string>
+    <string name="album_wechat">微信</string>
+    <string name="album_downloads">下载</string>
+    <string name="album_pictures">图片</string>
+    <string name="album_dcim">相册 (DCIM)</string>
+    <string name="album_qq">QQ</string>
+    <string name="album_weibo">微博</string>
+    <string name="route_kilometers">%1$.1f 公里</string>
+    <string name="route_meters">%1$d 米</string>
+    <plurals name="trip_count">
+        <item quantity="other">%d 趟旅行</item>
+    </plurals>
+</resources>

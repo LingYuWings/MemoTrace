@@ -285,7 +285,10 @@ internal fun TripDetailScreen(
                     if (targetIds.size == 1) {
                         context.getString(R.string.photo_location_saved_single)
                     } else {
-                        context.getString(R.string.photo_location_saved_multiple, targetIds.size)
+                        context.getString(
+                            R.string.photo_location_saved_multiple,
+                            context.resources.getQuantityString(R.plurals.home_photo_count, targetIds.size, targetIds.size),
+                        )
                     },
                 )
             },
