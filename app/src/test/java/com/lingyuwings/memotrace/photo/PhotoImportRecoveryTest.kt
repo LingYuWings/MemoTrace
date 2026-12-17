@@ -54,6 +54,87 @@ class PhotoImportRecoveryTest {
         }
     }
 
+    @Test fun batchRelinkOnlyMatchesPendingRecordsAcrossTripsAndResumesAfterCancellation() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        fun image(name: String, color: Int): File {
+            val file = File(app.cacheDir, name)
+            val bitmap = Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(color)
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            return file
+        }
+        val first = image("first.png", Color.BLUE)
+        val second = image("second.png", Color.RED)
+        val extra = image("extra.png", Color.YELLOW)
+        val source = Room.inMemoryDatabaseBuilder(app, TripDatabase::class.java).build()
+        val importer = PhotoImporter(app, source)
+        val id = source.tripDao().insert(Trip("甲"))
+        val other = source.tripDao().insert(Trip("乙"))
+        importer.importPhotos(id, listOf(Uri.fromFile(first), Uri.fromFile(second)))
+        importer.importPhotos(other, listOf(Uri.fromFile(first)))
+        val cover = source.photoDao().findAllByTrip(id).first()
+        source.tripDao().setCover(id, cover.id)
+        source.photoDao().setNote(id, cover.id, "保留")
+        source.photoDao().setPhotoLocation(id, cover.id, 0.0, 0.0)
+        val file = File(app.cacheDir, "backup.json")
+        JournalBackup(app, source).export(file.outputStream(), null, ExportFormat.JSON)
+        source.close()
+        val moved = File(app.cacheDir, "new/renamed.png")
+        moved.parentFile!!.mkdirs()
+        assertTrue(first.renameTo(moved))
+        val db = Room.inMemoryDatabaseBuilder(app, TripDatabase::class.java).build()
+        try {
+            val backup = JournalBackup(app, db)
+            backup.restore(file, null)
+            val photos = PhotoImporter(app, db)
+            photos.cleanUpThumbnails()
+            val candidates = listOf(moved, extra, second).map(Uri::fromFile)
+            val work = launch {
+                photos.relink(candidates) { if (it.processed == 1) cancel() }
+            }
+            work.join()
+            assertTrue(work.isCancelled)
+            assertEquals(1, db.photoDao().pendingOriginals().size)
+            val missing = Uri.fromFile(File(app.cacheDir, "missing.png"))
+            val partial = photos.relink(listOf(candidates[0], candidates[0], missing, candidates[1]))
+            assertEquals(3, partial.processed)
+            assertEquals(1, partial.failed)
+            assertEquals(0, partial.matched)
+            assertEquals(1, partial.remaining)
+            val result = photos.relink(candidates)
+            assertEquals(1, result.matched)
+            assertEquals(0, result.remaining)
+            val trip = db.tripDao().snapshot().first()
+            val rows = db.photoDao().findAllByTrip(trip.id)
+            assertEquals(2, rows.size)
+            val restored = rows.single { it.id == trip.coverPhotoId }
+            assertEquals("保留", restored.note)
+            assertEquals(0.0, restored.manualLatitude!!, 0.0)
+            assertEquals(Uri.fromFile(moved).toString(), restored.sourceUri)
+            assertEquals(3, db.photoDao().thumbnailFileNames().toSet().size)
+            assertTrue(db.photoDao().thumbnailFileNames().all { photoThumbnailFile(app, it).length() > 0 })
+            assertTrue(db.photoDao().pendingOriginals().isEmpty())
+
+            // The normal add-photos path must also rebuild a JSON placeholder without a duplicate row.
+            val single = Room.inMemoryDatabaseBuilder(app, TripDatabase::class.java).build()
+            try {
+                JournalBackup(app, single).restore(file, null)
+                val singleId = single.tripDao().snapshot().first().id
+                val result = PhotoImporter(app, single).importPhotos(singleId, listOf(Uri.fromFile(moved)))
+                assertEquals(1, result.reconnected)
+                assertEquals(0, result.added)
+                val linked = single.photoDao().findByHash(singleId, cover.contentHash)!!
+                assertTrue(photoThumbnailFile(app, linked.thumbnailFileName).isFile)
+                assertEquals("保留", linked.note)
+            } finally {
+                single.close()
+            }
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun cancelMidBatchReopenRetryAndReconnectAfterRestore() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val uris = (0 until 48).map { index ->

@@ -30,6 +30,8 @@ internal class ArchiveProtection private constructor(
     val header: ByteArray,
     private val key: SecretKeySpec?,
 ) {
+    val encrypted: Boolean get() = key != null
+
     fun entryName(name: String): String = if (key == null) name else "$name.enc"
 
     fun encode(name: String, plain: ByteArray): ByteArray {

@@ -77,7 +77,7 @@ internal class JournalBackup(private val context: Context, private val database:
         PhotoImporter.importMutex.withLock {
             // SAF providers can return non-seekable streams. ZipFile needs a complete central directory.
             temporaryDirectory.mkdirs()
-            val archive = File.createTempFile("incoming-", ".zip", temporaryDirectory)
+            val archive = File.createTempFile("incoming-", ".tmp", temporaryDirectory)
             try {
                 val input = resolver.openInputStream(source) ?: throw IOException()
                 input.use {
@@ -104,6 +104,28 @@ internal class JournalBackup(private val context: Context, private val database:
 
     private suspend fun restoreLocked(archive: File, password: CharArray?): BackupResult {
         val job = currentCoroutineContext()
+        // Detect by content. Document providers may report generic MIME types or change the filename.
+        if (archive.inputStream().use { it.read() } != 'P'.code) {
+            return archive.inputStream().buffered().use { input ->
+                database.withTransaction {
+                    var added = 0
+                    var photos = 0
+                    var skipped = 0
+                    JournalJsonReader(input, job::ensureActive).read(password) { row ->
+                        if (database.tripDao().containsBackupId(row.trip.backupId)) {
+                            skipped++
+                        } else {
+                            insertTrip(row) { job.ensureActive() }
+                            added++
+                            photos += row.photos.size
+                        }
+                    }
+                    // A bad digest or cancellation rolls back every provisional insert.
+                    job.ensureActive()
+                    BackupResult(added, photos, skipped)
+                }
+            }
+        }
         val directory = thumbnailDirectory(context)
         directory.mkdirs()
         StagedThumbnails().use { staged ->

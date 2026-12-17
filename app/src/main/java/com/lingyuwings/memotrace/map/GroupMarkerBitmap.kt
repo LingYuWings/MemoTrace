@@ -12,6 +12,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.util.LruCache
 import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.photo.PENDING_THUMBNAIL
 import com.lingyuwings.memotrace.photo.photoThumbnailFile
 
 private val markerBitmapCache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
@@ -89,7 +90,7 @@ internal fun createGroupMarkerBitmap(
     val imageRect = RectF(frameRect.left + inset, frameRect.top + inset, frameRect.right - inset, frameRect.bottom - inset)
     val clipPath = Path().apply { addRoundRect(imageRect, corner - inset, corner - inset, Path.Direction.CW) }
     val thumbFile = photoThumbnailFile(context, cluster.coverPhoto.thumbnailFileName)
-    val source = BitmapFactory.decodeFile(thumbFile.path)
+    val source = if (thumbFile.name == PENDING_THUMBNAIL) null else BitmapFactory.decodeFile(thumbFile.path)
     canvas.save()
     canvas.clipPath(clipPath)
     if (source != null) {

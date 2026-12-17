@@ -73,6 +73,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.photo.TripPhoto
+import com.lingyuwings.memotrace.photo.PENDING_THUMBNAIL
 import com.lingyuwings.memotrace.photo.photoThumbnailFile
 import com.lingyuwings.memotrace.ui.parsePhotoDate
 import com.lingyuwings.memotrace.ui.rememberJournalDates
@@ -628,6 +629,7 @@ private fun MarkerPhotoSheet(
     val context = LocalContext.current
     val thumbnail by produceState<ImageBitmap?>(null, photo.thumbnailFileName) {
         value = null
+        if (photo.thumbnailFileName == PENDING_THUMBNAIL) return@produceState
         value = withContext(Dispatchers.IO) {
             BitmapFactory.decodeFile(photoThumbnailFile(context, photo.thumbnailFileName).absolutePath)?.asImageBitmap()
         }
@@ -645,7 +647,9 @@ private fun MarkerPhotoSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(stringResource(R.string.amap_marker_photo_title), style = MaterialTheme.typography.headlineSmall)
-            thumbnail?.let {
+            if (photo.thumbnailFileName == PENDING_THUMBNAIL) {
+                Text(stringResource(R.string.backup_photo_pending))
+            } else thumbnail?.let {
                 Image(it, stringResource(R.string.amap_photo_number, index + 1), Modifier.fillMaxWidth().heightIn(max = 280.dp))
             }
             Text(

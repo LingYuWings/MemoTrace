@@ -13,6 +13,9 @@ import androidx.room.Transaction
 import com.lingyuwings.memotrace.trip.Trip
 import kotlinx.coroutines.flow.Flow
 
+// A reserved non-file name keeps missing thumbnails distinct from the thumbnail directory.
+internal const val PENDING_THUMBNAIL = "pending"
+
 @Entity(
     tableName = "trip_photos",
     foreignKeys = [
@@ -51,7 +54,10 @@ data class TripPhoto(
     val longitude: Double? get() = manualLongitude ?: originalLongitude
 
     @get:Ignore
-    val isThumbnailOnly: Boolean get() = sourceUri.startsWith("restored:")
+    val needsOriginal: Boolean get() = sourceUri.startsWith("restored:")
+
+    @get:Ignore
+    val isThumbnailOnly: Boolean get() = needsOriginal && thumbnailFileName != PENDING_THUMBNAIL
 
     @get:Ignore
     val captureOffsetKnown: Boolean
@@ -110,8 +116,17 @@ abstract class TripPhotoDao {
     @Query("SELECT * FROM trip_photos WHERE tripId = :tripId ORDER BY id")
     abstract suspend fun findAllByTrip(tripId: Long): List<TripPhoto>
 
-    @Query("UPDATE OR IGNORE trip_photos SET sourceUri = :uri WHERE id = :id AND sourceUri = :previous")
-    abstract suspend fun reconnectOriginal(id: Long, previous: String, uri: String): Int
+    @Query("SELECT * FROM trip_photos WHERE sourceUri GLOB 'restored:*' ORDER BY id")
+    abstract suspend fun pendingOriginals(): List<TripPhoto>
+
+    @Query("SELECT COUNT(*) FROM trip_photos WHERE sourceUri GLOB 'restored:*'")
+    abstract fun observePendingOriginalCount(): Flow<Int>
+
+    @Query(
+        """UPDATE OR IGNORE trip_photos SET sourceUri = :uri, thumbnailFileName = :thumbnail
+            WHERE id = :id AND sourceUri = :previous""",
+    )
+    abstract suspend fun reconnectOriginal(id: Long, previous: String, uri: String, thumbnail: String): Int
 
     @Query("SELECT * FROM trip_photos WHERE tripId = :tripId AND sourceUri = :uri")
     abstract suspend fun findByUri(tripId: Long, uri: String): TripPhoto?

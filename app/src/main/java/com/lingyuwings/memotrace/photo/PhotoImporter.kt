@@ -41,11 +41,21 @@ data class PhotoImportResult(
     val reconnected: Int = 0,
 )
 
+internal data class RelinkProgress(
+    val total: Int,
+    val remaining: Int,
+    val processed: Int = 0,
+    val matched: Int = 0,
+    val failed: Int = 0,
+)
+
 class PhotoImporter(context: Context, private val database: TripDatabase) {
     private val appContext = context.applicationContext
     private val resolver = appContext.contentResolver
     private val photos = database.photoDao()
     private val trips = database.tripDao()
+
+    internal val pendingCount = photos.observePendingOriginalCount()
 
     suspend fun cleanUpThumbnails() = withContext(Dispatchers.IO) {
         importMutex.withLock {
@@ -175,6 +185,76 @@ class PhotoImporter(context: Context, private val database: TripDatabase) {
         }
     }
 
+    /** Match selected originals across all restored trips, without importing unrelated files. */
+    internal suspend fun relink(
+        uris: List<Uri>,
+        onProgress: (RelinkProgress) -> Unit = {},
+    ): RelinkProgress = withContext(Dispatchers.IO) {
+        importMutex.withLock {
+            val pending = photos.pendingOriginals()
+            val byHash = pending.groupByTo(HashMap()) { it.contentHash }
+            val selected = uris.distinct()
+            val canReadOriginal = MediaAccess.canReadOriginalLocation(appContext)
+            var progress = RelinkProgress(total = selected.size, remaining = pending.size)
+            onProgress(progress)
+            for (uri in selected) {
+                ensureActive()
+                if (byHash.isEmpty()) break
+                try {
+                    val initial = resolvePhotoSource(appContext, uri, canReadOriginal, verifyReadable = false)
+                    val (source, hash) = hashPhotoWithFallback(initial)
+                    val matches = byHash[hash]
+                    if (matches != null) {
+                        val iterator = matches.iterator()
+                        while (iterator.hasNext()) {
+                            ensureActive()
+                            if (reconnect(iterator.next(), source, uri)) {
+                                iterator.remove()
+                                progress = progress.copy(matched = progress.matched + 1, remaining = progress.remaining - 1)
+                                if (iterator.hasNext()) onProgress(progress)
+                            }
+                        }
+                        if (matches.isEmpty()) byHash.remove(hash)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: IOException) {
+                    progress = progress.copy(failed = progress.failed + 1)
+                } catch (_: RuntimeException) {
+                    // A provider may revoke access or reject a single image. Continue with the rest.
+                    progress = progress.copy(failed = progress.failed + 1)
+                }
+                progress = progress.copy(processed = progress.processed + 1)
+                onProgress(progress)
+            }
+            progress
+        }
+    }
+
+    private suspend fun reconnect(photo: TripPhoto, source: PhotoSource, uri: Uri): Boolean {
+        val job = currentCoroutineContext()
+        StagedThumbnails().use { staged ->
+            val name = if (photo.thumbnailFileName == PENDING_THUMBNAIL) {
+                val bitmap = decodePhotoThumbnail(resolver, source.readUri)
+                try {
+                    savePhotoThumbnail(appContext, bitmap).also(staged::track).name
+                } finally {
+                    bitmap.recycle()
+                }
+            } else photo.thumbnailFileName
+            job.ensureActive()
+            // Publish the file and URI together. Never touch notes, timestamps or cleared locations.
+            return withContext(NonCancellable) {
+                val updated = photos.reconnectOriginal(photo.id, photo.sourceUri, uri.toString(), name)
+                if (updated == 1) {
+                    staged.publish(name)
+                    persistReadAccess(uri)
+                }
+                updated == 1
+            }
+        }
+    }
+
     private suspend fun prepareOne(
         tripId: Long,
         uri: Uri,
@@ -202,12 +282,10 @@ class PhotoImporter(context: Context, private val database: TripDatabase) {
 
         val (source, hash) = hashPhotoWithFallback(initialSource)
         existingByHash[hash]?.let { existing ->
-            if (existing.isThumbnailOnly && photos.reconnectOriginal(existing.id, existing.sourceUri, sourceUri) == 1) {
-                persistReadAccess(uri)
-                // Reconnecting is not a fresh import. Preserve cleared locations and other manual edits.
+            if (existing.needsOriginal && reconnect(existing, source, uri)) {
                 return PreparedResult.OutcomeOnly(Outcome.RECONNECTED)
             }
-            if (!existing.isThumbnailOnly) enrichDuplicate(existing, source, tripZone)
+            if (!existing.needsOriginal) enrichDuplicate(existing, source, tripZone)
             return PreparedResult.OutcomeOnly(Outcome.DUPLICATE)
         }
         val hashClaimed = synchronized(claimLock) { claimedHashes.add(hash) }

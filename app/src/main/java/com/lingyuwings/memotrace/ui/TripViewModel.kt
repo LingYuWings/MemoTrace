@@ -32,7 +32,7 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = TripRepository(database.tripDao())
     private val importer = PhotoImporter(application, database)
     private val journalBackup = JournalBackup(application, database)
-    internal val backup = BackupController(journalBackup, viewModelScope)
+    internal val backup = BackupController(journalBackup, viewModelScope, importer)
 
     val photoCounts = database.photoDao().observePhotoCounts()
         .map { counts -> counts.associate { it.tripId to it.count } }

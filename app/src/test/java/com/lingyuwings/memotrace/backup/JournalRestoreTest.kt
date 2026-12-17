@@ -9,6 +9,8 @@ import android.net.Uri
 import androidx.room.Room
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.buildPhotoPlaceGroups
+import com.lingyuwings.memotrace.photo.PENDING_THUMBNAIL
+import com.lingyuwings.memotrace.photo.PhotoImporter
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.photo.photoThumbnailFile
 import com.lingyuwings.memotrace.photo.thumbnailDirectory
@@ -87,6 +89,59 @@ class JournalRestoreTest {
 
     @After fun closeDatabase() = database.close()
 
+    @Test fun jsonDocumentRestoresOfflineAndKeepsEditsOnRepeat() = runBlocking {
+        storage.restore(archive, null)
+        val output = ByteArrayOutputStream()
+        storage.export(output, null, ExportFormat.JSON)
+        val document = Uri.Builder().scheme("content").authority("archive.test").appendPath("input").build()
+        shadowOf(context.contentResolver).registerInputStreamSupplier(document) {
+            ByteArrayInputStream(output.toByteArray())
+        }
+        database.close()
+        database = newDatabase()
+        storage = JournalBackup(context, database)
+        val local = database.tripDao().insert(Trip("本机"))
+        database.photoDao().insert(TripPhoto(local, "local", "c".repeat(64), "x.jpg", null, null, null, null, null, null))
+        val before = thumbnailDirectory(context).list().orEmpty().toSet()
+        assertEquals(BackupResult(2, 2), storage.restore(document, null))
+        val trip = database.tripDao().snapshot()[1]
+        val photos = database.photoDao().observePhotos(trip.id).first()
+        assertEquals(listOf("较早", "照片备注"), photos.map { it.note })
+        assertEquals(photos.last().id, trip.coverPhotoId)
+        assertTrue(photos.all { it.needsOriginal && it.thumbnailFileName == PENDING_THUMBNAIL })
+        val place = buildPhotoPlaceGroups(photos, database.placeGroupLabelDao().snapshot(trip.id)).single()
+        assertEquals("湖边", place.customName)
+        assertEquals("地点备注", place.note)
+        assertEquals(before, thumbnailDirectory(context).list().orEmpty().toSet())
+        database.tripDao().edit(trip.id, "保留修改", null)
+        assertEquals(BackupResult(0, 0, 2), storage.restore(document, null))
+        assertEquals("保留修改", database.tripDao().findById(trip.id)!!.title)
+    }
+
+    @Test fun encryptedJsonRejectsWrongPasswordCorruptionTruncationAndFutureVersionsAtomically() = runBlocking {
+        storage.restore(archive, null)
+        val file = File(context.cacheDir, "journal.json")
+        val secret = "example".toCharArray()
+        storage.export(file.outputStream(), secret, ExportFormat.JSON)
+        val data = file.readText()
+        database.close()
+        database = newDatabase()
+        storage = JournalBackup(context, database)
+        val local = database.tripDao().insert(Trip("本机"))
+        assertTrue(runCatching { storage.restore(file, "wrong".toCharArray()) }.exceptionOrNull() is BackupPasswordException)
+        file.writeText(data.replace("\"version\":1", "\"version\":2"))
+        assertTrue(runCatching { storage.restore(file, secret) }.exceptionOrNull() is BackupVersionException)
+        val offset = data.indexOf("\"checksum\":\"") + "\"checksum\":\"".length
+        val changed = data.replaceRange(offset, offset + 1, if (data[offset] == 'A') "B" else "A")
+        for (bad in listOf(changed, data.dropLast(12), data + "{}")) {
+            file.writeText(bad)
+            assertTrue(runCatching { storage.restore(file, secret) }.isFailure)
+            assertEquals(listOf(local), database.tripDao().snapshot().map { it.id })
+        }
+        file.writeText(data)
+        assertEquals(BackupResult(2, 2), storage.restore(file, secret))
+    }
+
     @Test fun jsonDocumentExportWorksWithoutPhotoPermissionOrThumbnails() = runBlocking {
         storage.restore(archive, null)
         database.photoDao().thumbnailFileNames().forEach { photoThumbnailFile(context, it).delete() }
@@ -104,13 +159,13 @@ class JournalRestoreTest {
     }
 
     @Test fun cancelledOrExpiredPickerCannotWritePlaintextAndFailedJsonWritesNeverReportSuccess() = runBlocking {
-        val controller = BackupController(storage, this)
+        val controller = BackupController(storage, this, PhotoImporter(context, database))
         val document = Uri.Builder().scheme("content").authority("archive.test").appendPath("failed").build()
         val password = "example".toCharArray()
         controller.prepareExport(password)
-        controller.exportTo(null, ExportFormat.JSON)
+        controller.exportTo(null)
         assertTrue(password.all { it == '\u0000' })
-        controller.exportTo(document, ExportFormat.JSON)
+        controller.exportTo(document)
         assertEquals(BackupState.Message(R.string.backup_export_expired), controller.state.value)
 
         shadowOf(context.contentResolver).registerOutputStreamSupplier(document) {
@@ -119,7 +174,7 @@ class JournalRestoreTest {
             }
         }
         controller.prepareExport(charArrayOf())
-        controller.exportTo(document, ExportFormat.JSON)
+        controller.exportTo(document)
         val result = withTimeout(5000) { controller.state.first { it !is BackupState.Running } }
         assertEquals(BackupState.Message(R.string.backup_json_failed), result)
     }

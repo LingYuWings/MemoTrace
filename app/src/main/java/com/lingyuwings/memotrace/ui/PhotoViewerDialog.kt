@@ -255,11 +255,11 @@ private fun ZoomablePhotoPage(
     val context = LocalContext.current
     val highRes by key(photo.id, photo.sourceUri) {
         produceState(
-            initialValue = viewerBitmapCache.get(photo.id)?.asImageBitmap(),
+            initialValue = if (photo.needsOriginal) null else viewerBitmapCache.get(photo.id)?.asImageBitmap(),
             photo.id,
             photo.sourceUri,
         ) {
-            if (value == null && !photo.isThumbnailOnly) {
+            if (value == null && !photo.needsOriginal) {
                 val decoded = decodePhotoViewerBitmap(context, photo.sourceUri)
                 if (decoded != null) {
                     viewerBitmapCache.put(photo.id, decoded)
@@ -365,7 +365,17 @@ private fun ZoomablePhotoPage(
             }
 
         val fullBitmap = highRes
-        if (fullBitmap != null) {
+        if (photo.needsOriginal && !photo.isThumbnailOnly) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                PhotoThumbnail(photo)
+                Text(stringResource(R.string.backup_photo_pending), color = Color.White)
+                Text(stringResource(R.string.backup_photo_reconnect), color = Color.White)
+            }
+        } else if (fullBitmap != null) {
             Image(
                 bitmap = fullBitmap,
                 contentDescription = rememberJournalDates().capture(photo.capturedAtText, seconds = true)
@@ -540,7 +550,7 @@ private fun PhotoInfoSheetContent(
     val context = LocalContext.current
     val infoState by key(photo.id, photo.sourceUri) {
         produceState<PhotoDetailedInfo?>(initialValue = null, photo.id, photo.sourceUri) {
-            if (!photo.isThumbnailOnly) value = loadPhotoDetailedInfo(context, photo)
+            if (!photo.needsOriginal) value = loadPhotoDetailedInfo(context, photo)
         }
     }
 
@@ -587,10 +597,12 @@ private fun PhotoInfoSheetContent(
 
         // 2. File & Camera EXIF section
         val info = infoState
-        if (photo.isThumbnailOnly) {
+        if (photo.needsOriginal) {
             InfoSectionRow(
                 iconRes = R.drawable.ic_photo,
-                title = stringResource(R.string.backup_photo_thumbnail),
+                title = stringResource(
+                    if (photo.isThumbnailOnly) R.string.backup_photo_thumbnail else R.string.backup_photo_pending,
+                ),
                 subtitle = stringResource(R.string.backup_photo_reconnect),
             )
         } else if (info == null) {

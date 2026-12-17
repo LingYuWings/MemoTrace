@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -59,6 +60,38 @@ class JournalJsonTest {
         assertEquals(trip.labels.single().copy(tripId = 0), item.getAsJsonArray("places").single().asJsonObject.toLabel())
         assertFalse(bytes.decodeToString().contains("PRIVATE_"))
         assertTrue(root.string("checksum").matches(Regex("[0-9a-f]{64}")))
+    }
+
+    @Test fun readerPreservesEscapesAndRejectsEditedBytesExtraFieldsAndIncompleteDocuments() = runBlocking {
+        val row = trip.copy(trip = trip.trip.copy(note = "记录 } { : [ ] \" 🌻 \\\n"))
+        val data = export(rows = listOf(row)).decodeToString()
+        val restored = mutableListOf<ArchiveTrip>()
+        JournalJsonReader(data.byteInputStream()) {}.read(null) { restored += it }
+        assertEquals(row.trip.note, restored.single().trip.note)
+        assertEquals(photo.originalLatitude, restored.single().photos.first().originalLatitude)
+        assertEquals(photo.manualLatitude, restored.single().photos.first().manualLatitude)
+        assertEquals(null, restored.single().photos.last().capturedAtMillis)
+        for (bad in listOf(
+            data.replace("树下", "篡改"),
+            data.replace("\"id\":9", "\"id\":9,\"id\":9"),
+            data.replace("\"tripCount\":1", "\"tripCount\":2147483647"),
+            data.replace("\"photos\":[", "\"photos\":[{},"), data.dropLast(1), data + "null",
+        )) {
+            val failure = runCatching { JournalJsonReader(bad.byteInputStream()) {}.read(null) {} }.exceptionOrNull()
+            assertTrue(failure is InvalidBackupException)
+        }
+    }
+
+    @Test fun readingCanStopBetweenTripsBeforePublishingTheNextOne() = runBlocking {
+        val input = export(rows = listOf(trip, ArchiveTrip(Trip("第二趟"), emptyList(), emptyList())))
+        var processed = 0
+        val failure = runCatching {
+            JournalJsonReader(input.inputStream()) {
+                if (processed == 1) throw CancellationException()
+            }.read(null) { processed++ }
+        }.exceptionOrNull()
+        assertTrue(failure is CancellationException)
+        assertEquals(1, processed)
     }
 
     @Test fun emptyJournalAndTripsWithoutPhotosHaveExplicitArraysAndNulls() {
