@@ -56,9 +56,9 @@ internal class ArchiveProtection private constructor(
         }
 
     companion object {
-        fun create(password: CharArray?): ArchiveProtection {
+        fun create(password: CharArray?, format: String = "MemoTrace"): ArchiveProtection {
             val header = JsonObject().apply {
-                addProperty("format", "MemoTrace")
+                addProperty("format", format)
                 addProperty("version", VERSION)
                 addProperty("encryption", if (password == null) "none" else PROTECTION)
                 if (password != null) {
@@ -67,12 +67,12 @@ internal class ArchiveProtection private constructor(
                     addProperty("salt", ByteArray(16).also(random::nextBytes).toHexString())
                 }
             }
-            return open(header.toString().encodeToByteArray(), password)
+            return open(header.toString().encodeToByteArray(), password, format)
         }
 
-        fun open(bytes: ByteArray, password: CharArray?): ArchiveProtection {
+        fun open(bytes: ByteArray, password: CharArray?, expectedFormat: String = "MemoTrace"): ArchiveProtection {
             val header = parseRecord(bytes)
-            valid(header.string("format") == "MemoTrace")
+            valid(header.string("format") == expectedFormat)
             if (header.count("version", Int.MAX_VALUE) != VERSION) throw BackupVersionException()
             when (header.string("encryption")) {
                 "none" -> return ArchiveProtection(bytes, null)

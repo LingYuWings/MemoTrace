@@ -1,8 +1,13 @@
 <resources>
     <string name="backup_title">Backup and restore</string>
-    <string name="backup_summary">Save all trips, dates, locations, notes, cover choices and thumbnails in a ZIP file. Original photos, gallery links and map keys are excluded.</string>
-    <string name="backup_export">Export backup</string>
-    <string name="backup_restore">Restore backup</string>
+    <string name="backup_summary">JSON saves trip records and a photo index. Only ZIP backups can be restored in this version. ZIP also includes thumbnails. Back up your original photos separately.</string>
+    <string name="backup_json_export">Export JSON</string>
+    <string name="backup_export">Export ZIP</string>
+    <string name="backup_restore">Restore ZIP</string>
+    <string name="backup_json_explanation">The file includes capture times, locations, notes and a photo index for all trips. It contains no images or thumbnails. Back up originals separately so you can relink them on a new device. This version cannot import JSON. Export a ZIP as well if you need to restore your trips.</string>
+    <string name="backup_json_plain_warning">Anyone with the unencrypted JSON file can read your trips and notes. Store it somewhere safe.</string>
+    <string name="backup_json_success">Exported %1$s and an index of %2$s. JSON contains no images. Back up originals separately.</string>
+    <string name="backup_json_failed">JSON export failed. Check the destination and available space. Do not use the incomplete file.</string>
     <string name="backup_export_destination">Choose where to save</string>
     <string name="backup_restore_confirm">Restore</string>
     <string name="backup_restore_explanation">Only new trips will be added. Existing trips and your edits will be kept. You can view restored thumbnails without granting photo access.</string>

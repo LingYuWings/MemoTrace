@@ -5,6 +5,7 @@ import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.backup.BackupPasswordException
 import com.lingyuwings.memotrace.backup.BackupResult
 import com.lingyuwings.memotrace.backup.BackupVersionException
+import com.lingyuwings.memotrace.backup.ExportFormat
 import com.lingyuwings.memotrace.backup.InvalidBackupException
 import com.lingyuwings.memotrace.backup.JournalBackup
 import java.io.EOFException
@@ -19,7 +20,7 @@ import kotlinx.coroutines.launch
 internal sealed interface BackupState {
     data object Idle : BackupState
     data class Running(val export: Boolean) : BackupState
-    data class Completed(val export: Boolean, val result: BackupResult) : BackupState
+    data class Completed(val exportFormat: ExportFormat?, val result: BackupResult) : BackupState
     data class Message(val text: Int) : BackupState
 }
 
@@ -45,7 +46,7 @@ internal class BackupController(private val storage: JournalBackup, private val 
         mutableState.value = BackupState.Message(R.string.backup_picker_failed)
     }
 
-    fun exportTo(uri: Uri?) {
+    fun exportTo(uri: Uri?, format: ExportFormat) {
         val password = pendingExport
         pendingExport = null
         if (uri == null) {
@@ -56,16 +57,17 @@ internal class BackupController(private val storage: JournalBackup, private val 
             mutableState.value = BackupState.Message(R.string.backup_export_expired)
             return
         }
-        execute(uri, password, export = true)
+        execute(uri, password, exportFormat = format)
     }
 
-    fun restore(uri: Uri, password: CharArray) = execute(uri, password, export = false)
+    fun restore(uri: Uri, password: CharArray) = execute(uri, password, exportFormat = null)
 
     fun cancel() {
         task?.cancel()
     }
 
-    private fun execute(uri: Uri, password: CharArray, export: Boolean) {
+    private fun execute(uri: Uri, password: CharArray, exportFormat: ExportFormat?) {
+        val export = exportFormat != null
         if (mutableState.value is BackupState.Running) {
             password.fill('\u0000')
             return
@@ -74,8 +76,12 @@ internal class BackupController(private val storage: JournalBackup, private val 
         task = scope.launch {
             try {
                 val secret = password.takeIf { it.isNotEmpty() }
-                val result = if (export) storage.export(uri, secret) else storage.restore(uri, secret)
-                mutableState.value = BackupState.Completed(export, result)
+                val result = if (exportFormat != null) {
+                    storage.export(uri, secret, exportFormat)
+                } else {
+                    storage.restore(uri, secret)
+                }
+                mutableState.value = BackupState.Completed(exportFormat, result)
             } catch (cancelled: CancellationException) {
                 mutableState.value = BackupState.Message(
                     if (export) R.string.backup_export_cancelled else R.string.backup_restore_cancelled,
@@ -83,6 +89,7 @@ internal class BackupController(private val storage: JournalBackup, private val 
                 throw cancelled
             } catch (error: Exception) {
                 val message = when {
+                    exportFormat == ExportFormat.JSON -> R.string.backup_json_failed
                     export -> R.string.backup_export_failed
                     error is BackupPasswordException -> R.string.backup_password_error
                     error is BackupVersionException -> R.string.backup_version_error

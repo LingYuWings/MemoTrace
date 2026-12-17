@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.room.Room
+import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.buildPhotoPlaceGroups
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.photo.photoThumbnailFile
@@ -14,13 +15,17 @@ import com.lingyuwings.memotrace.photo.thumbnailDirectory
 import com.lingyuwings.memotrace.trip.PlaceGroupLabel
 import com.lingyuwings.memotrace.trip.Trip
 import com.lingyuwings.memotrace.trip.TripDatabase
+import com.lingyuwings.memotrace.ui.BackupController
+import com.lingyuwings.memotrace.ui.BackupState
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.util.Locale
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -73,7 +78,7 @@ class JournalRestoreTest {
         source.tripDao().insert(Trip("空旅行"))
         archive = File(context.cacheDir, "archive.zip")
         val chinese = context.createConfigurationContext(Configuration().apply { setLocale(Locale.SIMPLIFIED_CHINESE) })
-        JournalBackup(chinese, source).export(archive.outputStream(), null)
+        JournalBackup(chinese, source).export(archive.outputStream(), null, ExportFormat.ZIP)
         source.close()
         file.delete()
         database = newDatabase()
@@ -82,6 +87,43 @@ class JournalRestoreTest {
 
     @After fun closeDatabase() = database.close()
 
+    @Test fun jsonDocumentExportWorksWithoutPhotoPermissionOrThumbnails() = runBlocking {
+        storage.restore(archive, null)
+        database.photoDao().thumbnailFileNames().forEach { photoThumbnailFile(context, it).delete() }
+        val document = Uri.Builder().scheme("content").authority("archive.test").appendPath("journal").build()
+        val stream = ByteArrayOutputStream()
+        shadowOf(context.contentResolver).registerOutputStreamSupplier(document) { stream }
+        assertEquals(BackupResult(2, 2), storage.export(document, null, ExportFormat.JSON))
+        val trips = parseRecord(stream.toByteArray()).getAsJsonArray("trips")
+        assertEquals(2, trips.size())
+        val first = trips.first().asJsonObject
+        assertEquals("旅行备注", first.getAsJsonObject("trip").string("note"))
+        assertEquals(2, first.getAsJsonArray("photos").size())
+        assertEquals("地点备注", first.getAsJsonArray("places").single().asJsonObject.string("note"))
+        assertEquals(0, trips.last().asJsonObject.getAsJsonArray("photos").size())
+    }
+
+    @Test fun cancelledOrExpiredPickerCannotWritePlaintextAndFailedJsonWritesNeverReportSuccess() = runBlocking {
+        val controller = BackupController(storage, this)
+        val document = Uri.Builder().scheme("content").authority("archive.test").appendPath("failed").build()
+        val password = "example".toCharArray()
+        controller.prepareExport(password)
+        controller.exportTo(null, ExportFormat.JSON)
+        assertTrue(password.all { it == '\u0000' })
+        controller.exportTo(document, ExportFormat.JSON)
+        assertEquals(BackupState.Message(R.string.backup_export_expired), controller.state.value)
+
+        shadowOf(context.contentResolver).registerOutputStreamSupplier(document) {
+            object : OutputStream() {
+                override fun write(b: Int) = throw IOException("interrupted")
+            }
+        }
+        controller.prepareExport(charArrayOf())
+        controller.exportTo(document, ExportFormat.JSON)
+        val result = withTimeout(5000) { controller.state.first { it !is BackupState.Running } }
+        assertEquals(BackupState.Message(R.string.backup_json_failed), result)
+    }
+
     @Test fun encryptedDocumentStreamRoundTripAndWrongPasswordLeaveNoPrivateStagingFiles() = runBlocking {
         val document = Uri.Builder().scheme("content").authority("archive.test").appendPath("export").build()
         val resolver = shadowOf(context.contentResolver)
@@ -89,7 +131,7 @@ class JournalRestoreTest {
         resolver.registerOutputStreamSupplier(document) { stream }
         storage.restore(archive, null)
         val secret = "test-password-123".toCharArray()
-        assertEquals(BackupResult(2, 2), storage.export(document, secret))
+        assertEquals(BackupResult(2, 2), storage.export(document, secret, ExportFormat.ZIP))
         assertTrue(stream.size() > 0)
         database.close()
         database = newDatabase()
@@ -131,7 +173,7 @@ class JournalRestoreTest {
         storage.restore(archive, null)
         val thumbnail = database.photoDao().thumbnailFileNames().first()
         photoThumbnailFile(context, thumbnail).writeBytes(byteArrayOf(0, 1, 2))
-        val failure = runCatching { storage.export(ByteArrayOutputStream(), null) }.exceptionOrNull()
+        val failure = runCatching { storage.export(ByteArrayOutputStream(), null, ExportFormat.ZIP) }.exceptionOrNull()
         assertTrue(failure is InvalidBackupException)
         assertEquals(2, database.tripDao().snapshot().size)
     }

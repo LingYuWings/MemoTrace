@@ -70,10 +70,10 @@ internal fun JsonObject.toTrip() = Trip(
     backupId = string("backupId"),
 )
 
-internal fun TripPhoto.toJson(extension: String) = JsonObject().apply {
+internal fun TripPhoto.toJson(extension: String? = null) = JsonObject().apply {
     addProperty("id", id)
     addProperty("contentHash", contentHash)
-    addProperty("thumbnail", extension)
+    if (extension != null) addProperty("thumbnail", extension)
     addProperty("capturedAtMillis", capturedAtMillis)
     addProperty("capturedAtText", capturedAtText)
     addProperty("captureTimeSource", captureTimeSource)

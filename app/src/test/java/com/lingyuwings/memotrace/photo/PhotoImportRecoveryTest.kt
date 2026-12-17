@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import androidx.room.Room
+import com.lingyuwings.memotrace.backup.ExportFormat
 import com.lingyuwings.memotrace.backup.JournalBackup
 import com.lingyuwings.memotrace.trip.Trip
 import com.lingyuwings.memotrace.trip.TripDatabase
@@ -91,7 +92,7 @@ class PhotoImportRecoveryTest {
         reopened.photoDao().setNote(id, first.id, "保留")
         reopened.photoDao().setPhotoLocation(id, first.id, 0.0, 0.0)
         val zip = File(app.cacheDir, "generated.zip")
-        JournalBackup(app, reopened).export(zip.outputStream(), null)
+        JournalBackup(app, reopened).export(zip.outputStream(), null, ExportFormat.ZIP)
         reopened.close()
 
         val destination = Room.inMemoryDatabaseBuilder(app, TripDatabase::class.java).build()

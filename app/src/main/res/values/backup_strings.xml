@@ -1,8 +1,13 @@
 <resources>
     <string name="backup_title">本地备份与恢复</string>
-    <string name="backup_summary">把所有旅行、时间线、位置、备注、封面和缩略图保存为 ZIP。备份不含原图、相册访问地址或地图密钥。</string>
-    <string name="backup_export">导出备份</string>
-    <string name="backup_restore">恢复备份</string>
+    <string name="backup_summary">JSON 只保存旅行记录和照片索引。当前仅支持从 ZIP 恢复，ZIP 另含缩略图。两种格式都不含原图，请另行备份照片。</string>
+    <string name="backup_json_export">导出 JSON</string>
+    <string name="backup_export">导出 ZIP</string>
+    <string name="backup_restore">恢复 ZIP</string>
+    <string name="backup_json_explanation">文件包含所有旅行的拍摄时间、位置、备注和照片索引，不含原图或缩略图。请另行备份原图，换机后需要重新关联照片。当前版本无法导入 JSON，如需恢复请同时导出 ZIP。</string>
+    <string name="backup_json_plain_warning">任何拿到明文 JSON 的人都能查看行程和备注。请保存在可信位置。</string>
+    <string name="backup_json_success">已导出 %1$s 和 %2$s 的索引。JSON 不含照片，请另行备份原图。</string>
+    <string name="backup_json_failed">JSON 导出失败，请检查保存位置和可用空间。请勿使用未完成的文件。</string>
     <string name="backup_export_destination">选择保存位置</string>
     <string name="backup_restore_confirm">确认恢复</string>
     <string name="backup_restore_explanation">只添加本机没有的旅行。已存在的旅行会跳过，保留本机编辑。恢复后无需相册权限即可查看缩略图。</string>

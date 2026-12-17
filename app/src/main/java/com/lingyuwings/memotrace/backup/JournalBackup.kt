@@ -20,6 +20,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal enum class ExportFormat { JSON, ZIP }
+
 internal data class BackupResult(val trips: Int, val photos: Int, val skipped: Int = 0)
 
 internal class JournalBackup(private val context: Context, private val database: TripDatabase) {
@@ -32,13 +34,21 @@ internal class JournalBackup(private val context: Context, private val database:
         }
     }
 
-    suspend fun export(destination: Uri, password: CharArray?): BackupResult = withContext(Dispatchers.IO) {
+    suspend fun export(
+        destination: Uri,
+        password: CharArray?,
+        format: ExportFormat,
+    ): BackupResult = withContext(Dispatchers.IO) {
         require(destination.scheme == "content")
         val output = resolver.openOutputStream(destination, "wt") ?: throw IOException()
-        output.use { export(it, password) }
+        output.use { export(it, password, format) }
     }
 
-    internal suspend fun export(output: OutputStream, password: CharArray?): BackupResult = withContext(Dispatchers.IO) {
+    internal suspend fun export(
+        output: OutputStream,
+        password: CharArray?,
+        format: ExportFormat,
+    ): BackupResult = withContext(Dispatchers.IO) {
         PhotoImporter.importMutex.withLock {
             val rows = database.withTransaction {
                 database.tripDao().snapshot().map { trip ->
@@ -50,10 +60,13 @@ internal class JournalBackup(private val context: Context, private val database:
                 }
             }
             val job = currentCoroutineContext()
-            JournalArchive.write(output, rows, password, job::ensureActive) { photo ->
-                val file = photoThumbnailFile(context, photo.thumbnailFileName)
-                valid(file.length() in 1L..MAX_THUMBNAIL_BYTES.toLong())
-                file.readBytes().also { validateThumbnail(it, file.extension) }
+            when (format) {
+                ExportFormat.JSON -> JournalJson.write(output, rows, password, job::ensureActive)
+                ExportFormat.ZIP -> JournalArchive.write(output, rows, password, job::ensureActive) { photo ->
+                    val file = photoThumbnailFile(context, photo.thumbnailFileName)
+                    valid(file.length() in 1L..MAX_THUMBNAIL_BYTES.toLong())
+                    file.readBytes().also { validateThumbnail(it, file.extension) }
+                }
             }
             BackupResult(rows.size, rows.sumOf { it.photos.size })
         }

@@ -44,17 +44,21 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.backup.ExportFormat
 import java.time.LocalDate
 
 @Composable
 internal fun BackupSettings(controller: BackupController) {
     val state by controller.state.collectAsStateWithLifecycle()
     val busy = state is BackupState.Running
-    var exporting by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf<ExportFormat?>(null) }
     var source by remember { mutableStateOf<Uri?>(null) }
-    val create = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip"), controller::exportTo,
-    )
+    val createJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
+        controller.exportTo(it, ExportFormat.JSON)
+    }
+    val createZip = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) {
+        controller.exportTo(it, ExportFormat.ZIP)
+    }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { source = it }
 
     Column(
@@ -67,7 +71,10 @@ internal fun BackupSettings(controller: BackupController) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(enabled = !busy, onClick = { exporting = true }) {
+            Button(enabled = !busy, onClick = { exporting = ExportFormat.JSON }) {
+                Text(stringResource(R.string.backup_json_export))
+            }
+            OutlinedButton(enabled = !busy, onClick = { exporting = ExportFormat.ZIP }) {
                 Text(stringResource(R.string.backup_export))
             }
             OutlinedButton(
@@ -90,11 +97,14 @@ internal fun BackupSettings(controller: BackupController) {
             is BackupState.Completed -> with(current.result) {
                 val tripCount = pluralStringResource(R.plurals.trip_count, trips, trips)
                 val photoCount = pluralStringResource(R.plurals.home_photo_count, photos, photos)
-                if (current.export) stringResource(R.string.backup_export_success, tripCount, photoCount)
-                else stringResource(
-                    R.string.backup_restore_success, tripCount, photoCount,
-                    pluralStringResource(R.plurals.trip_count, skipped, skipped),
-                )
+                when (current.exportFormat) {
+                    ExportFormat.JSON -> stringResource(R.string.backup_json_success, tripCount, photoCount)
+                    ExportFormat.ZIP -> stringResource(R.string.backup_export_success, tripCount, photoCount)
+                    null -> stringResource(
+                        R.string.backup_restore_success, tripCount, photoCount,
+                        pluralStringResource(R.plurals.trip_count, skipped, skipped),
+                    )
+                }
             }
         }
         if (message != null) {
@@ -110,19 +120,23 @@ internal fun BackupSettings(controller: BackupController) {
         }
     }
 
-    if (exporting) {
-        BackupDialog(export = true, onDismiss = { exporting = false }) { password ->
-            exporting = false
+    exporting?.let { format ->
+        BackupDialog(exportFormat = format, onDismiss = { exporting = null }) { password ->
+            exporting = null
             controller.prepareExport(password)
             try {
-                create.launch("MemoTrace-${LocalDate.now()}.zip")
+                val name = "MemoTrace-${LocalDate.now()}"
+                when (format) {
+                    ExportFormat.JSON -> createJson.launch("$name.json")
+                    ExportFormat.ZIP -> createZip.launch("$name.zip")
+                }
             } catch (_: ActivityNotFoundException) {
                 controller.pickerFailed()
             }
         }
     }
     source?.let { uri ->
-        BackupDialog(export = false, onDismiss = { source = null }) { password ->
+        BackupDialog(exportFormat = null, onDismiss = { source = null }) { password ->
             source = null
             controller.restore(uri, password)
         }
@@ -130,7 +144,13 @@ internal fun BackupSettings(controller: BackupController) {
 }
 
 @Composable
-private fun BackupDialog(export: Boolean, onDismiss: () -> Unit, onConfirm: (CharArray) -> Unit) {
+private fun BackupDialog(exportFormat: ExportFormat?, onDismiss: () -> Unit, onConfirm: (CharArray) -> Unit) {
+    val export = exportFormat != null
+    val title = when (exportFormat) {
+        ExportFormat.JSON -> R.string.backup_json_export
+        ExportFormat.ZIP -> R.string.backup_export
+        null -> R.string.backup_restore
+    }
     // Passwords deliberately do not participate in saveable state or activity results.
     var encrypted by remember { mutableStateOf(true) }
     var password by remember { mutableStateOf("") }
@@ -139,13 +159,16 @@ private fun BackupDialog(export: Boolean, onDismiss: () -> Unit, onConfirm: (Cha
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        title = { Text(stringResource(if (export) R.string.backup_export else R.string.backup_restore)) },
+        title = { Text(stringResource(title)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (export) {
+                    if (exportFormat == ExportFormat.JSON) {
+                        Text(stringResource(R.string.backup_json_explanation))
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .toggleable(encrypted, role = Role.Switch) { encrypted = it },
@@ -158,7 +181,12 @@ private fun BackupDialog(export: Boolean, onDismiss: () -> Unit, onConfirm: (Cha
                     if (encrypted) {
                         Text(stringResource(R.string.backup_password_hint))
                     } else {
-                        Text(stringResource(R.string.backup_plain_warning), color = MaterialTheme.colorScheme.error)
+                        val warning = if (exportFormat == ExportFormat.JSON) {
+                            R.string.backup_json_plain_warning
+                        } else {
+                            R.string.backup_plain_warning
+                        }
+                        Text(stringResource(warning), color = MaterialTheme.colorScheme.error)
                     }
                 } else {
                     Text(stringResource(R.string.backup_restore_explanation))
