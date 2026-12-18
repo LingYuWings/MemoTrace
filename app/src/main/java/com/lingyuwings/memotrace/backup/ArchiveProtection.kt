@@ -18,7 +18,7 @@ internal fun valid(condition: Boolean) {
     if (!condition) throw InvalidBackupException()
 }
 
-private const val VERSION = 1
+internal const val JOURNAL_FORMAT = "MemoTraceJournal"
 private const val PROTECTION = "AES-256-GCM"
 private const val ITERATIONS = 600_000
 private const val IV_BYTES = 12
@@ -29,6 +29,7 @@ private val random = SecureRandom()
 internal class ArchiveProtection private constructor(
     val header: ByteArray,
     private val key: SecretKeySpec?,
+    val version: Int,
 ) {
     val encrypted: Boolean get() = key != null
 
@@ -58,10 +59,10 @@ internal class ArchiveProtection private constructor(
         }
 
     companion object {
-        fun create(password: CharArray?, format: String = "MemoTrace"): ArchiveProtection {
+        fun create(password: CharArray?, format: String = "MemoTrace", version: Int = 1): ArchiveProtection {
             val header = JsonObject().apply {
                 addProperty("format", format)
-                addProperty("version", VERSION)
+                addProperty("version", version)
                 addProperty("encryption", if (password == null) "none" else PROTECTION)
                 if (password != null) {
                     addProperty("kdf", "PBKDF2WithHmacSHA256")
@@ -75,9 +76,10 @@ internal class ArchiveProtection private constructor(
         fun open(bytes: ByteArray, password: CharArray?, expectedFormat: String = "MemoTrace"): ArchiveProtection {
             val header = parseRecord(bytes)
             valid(header.string("format") == expectedFormat)
-            if (header.count("version", Int.MAX_VALUE) != VERSION) throw BackupVersionException()
+            val version = header.count("version", Int.MAX_VALUE)
+            if (version != 1 && !(expectedFormat == JOURNAL_FORMAT && version == 2)) throw BackupVersionException()
             when (header.string("encryption")) {
-                "none" -> return ArchiveProtection(bytes, null)
+                "none" -> return ArchiveProtection(bytes, null, version)
                 PROTECTION -> Unit
                 else -> throw BackupVersionException()
             }
@@ -93,7 +95,7 @@ internal class ArchiveProtection private constructor(
                 spec.clearPassword()
             }
             return try {
-                ArchiveProtection(bytes, SecretKeySpec(raw, "AES"))
+                ArchiveProtection(bytes, SecretKeySpec(raw, "AES"), version)
             } finally {
                 raw.fill(0)
             }

@@ -1,0 +1,63 @@
+package com.lingyuwings.memotrace.trip
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import java.time.DateTimeException
+import java.time.LocalDate
+import kotlinx.coroutines.flow.Flow
+
+// Even if every character needs a JSON escape, the record fits the 1 MiB backup limit.
+internal const val MAX_NOTE_LENGTH = 100_000
+
+@Entity(
+    tableName = "trip_notes",
+    foreignKeys = [
+        ForeignKey(
+            entity = Trip::class,
+            parentColumns = ["id"],
+            childColumns = ["tripId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["tripId", "day", "id"])],
+)
+data class TripNote(
+    val tripId: Long,
+    /** ISO local calendar date. Never convert a journal day through the device time zone. */
+    val day: String,
+    val body: String,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+) {
+    internal fun isValid(): Boolean {
+        if (body.length > MAX_NOTE_LENGTH || body.isBlank() || day.length != 10) return false
+        return try {
+            val date = LocalDate.parse(day)
+            date.year in 1..9999 && date.toString() == day
+        } catch (_: DateTimeException) {
+            false
+        }
+    }
+}
+
+@Dao
+interface TripNoteDao {
+    @Query("SELECT * FROM trip_notes WHERE tripId = :tripId ORDER BY day DESC, id DESC")
+    fun observe(tripId: Long): Flow<List<TripNote>>
+
+    @Query("SELECT * FROM trip_notes WHERE tripId = :tripId ORDER BY id")
+    suspend fun snapshot(tripId: Long): List<TripNote>
+
+    @Insert
+    suspend fun insert(note: TripNote): Long
+
+    @Query("UPDATE trip_notes SET day = :day, body = :body WHERE tripId = :tripId AND id = :id")
+    suspend fun edit(tripId: Long, id: Long, day: String, body: String): Int
+
+    @Query("DELETE FROM trip_notes WHERE tripId = :tripId AND id = :id")
+    suspend fun delete(tripId: Long, id: Long): Int
+}

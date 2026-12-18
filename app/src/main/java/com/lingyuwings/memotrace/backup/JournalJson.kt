@@ -16,7 +16,8 @@ internal object JournalJson {
         checkActive: () -> Unit = {},
     ) {
         checkActive()
-        val protection = ArchiveProtection.create(password, "MemoTraceJournal")
+        val includeNotes = trips.any { it.notes.isNotEmpty() }
+        val protection = ArchiveProtection.create(password, JOURNAL_FORMAT, if (includeNotes) 2 else 1)
         val checksum = MessageDigest.getInstance("SHA-256")
         val base64 = Base64.getEncoder()
         JsonWriter(output.bufferedWriter()).use { writer ->
@@ -46,13 +47,19 @@ internal object JournalJson {
                 valid(ids.add(row.trip.backupId))
                 val path = "trips/$index"
                 writer.beginObject().name("trip")
-                record("$path/trip", row.toJson())
+                record("$path/trip", row.toJson(includeNotes))
                 writer.name("photos").beginArray()
                 row.photos.forEachIndexed { i, photo -> record("$path/photos/$i", photo.toJson()) }
                 writer.endArray()
                 writer.name("places").beginArray()
                 row.labels.forEachIndexed { i, label -> record("$path/places/$i", label.toJson()) }
-                writer.endArray().endObject()
+                writer.endArray()
+                if (includeNotes) {
+                    writer.name("notes").beginArray()
+                    row.notes.forEachIndexed { i, note -> record("$path/notes/$i", note.toJson()) }
+                    writer.endArray()
+                }
+                writer.endObject()
             }
             writer.endArray()
             checkActive()

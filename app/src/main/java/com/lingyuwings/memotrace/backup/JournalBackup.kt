@@ -56,6 +56,7 @@ internal class JournalBackup(private val context: Context, private val database:
                         trip,
                         database.photoDao().findAllByTrip(trip.id),
                         database.placeGroupLabelDao().snapshot(trip.id),
+                        database.tripNoteDao().snapshot(trip.id),
                     )
                 }
             }
@@ -165,6 +166,10 @@ internal class JournalBackup(private val context: Context, private val database:
 
     private suspend fun insertTrip(row: ArchiveTrip, onPhoto: (String) -> Unit) {
         val tripId = database.tripDao().insert(row.trip.copy(id = 0, coverPhotoId = null))
+        for (note in row.notes) {
+            currentCoroutineContext().ensureActive()
+            database.tripNoteDao().insert(note.copy(id = 0, tripId = tripId))
+        }
         val groupKeys = HashMap<String, String>()
         // The oldest local ID breaks timestamp ties and also determines the default place group key.
         for (photo in row.photos.sortedBy { it.id }) {

@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import com.lingyuwings.memotrace.photo.PENDING_THUMBNAIL
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.trip.PlaceGroupLabel
+import com.lingyuwings.memotrace.trip.TripNote
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
@@ -20,7 +21,8 @@ internal class JournalJsonReader(input: InputStream, private val checkActive: ()
         field("header")
         checkActive()
         val header = rawObject(4096)
-        val protection = ArchiveProtection.open(header, password, "MemoTraceJournal")
+        val protection = ArchiveProtection.open(header, password, JOURNAL_FORMAT)
+        val includeNotes = protection.version == 2
         val encrypted = protection.encrypted
         valid(parseRecord(header).size() == if (encrypted) 6 else 3)
         val digest = MessageDigest.getInstance("SHA-256")
@@ -56,7 +58,7 @@ internal class JournalJsonReader(input: InputStream, private val checkActive: ()
             expect('{')
             field("trip")
             val path = "trips/$i"
-            val data = record("$path/trip", 7)
+            val data = record("$path/trip", if (includeNotes) 8 else 7)
             val trip = data.toTrip()
             valid(ids.add(trip.backupId))
             expect(',')
@@ -77,8 +79,19 @@ internal class JournalJsonReader(input: InputStream, private val checkActive: ()
                 places += record("$path/places/$j", 5).toLabel()
             }
             expect(']')
+            val notes = mutableListOf<TripNote>()
+            if (includeNotes) {
+                expect(',')
+                field("notes")
+                expect('[')
+                repeat(data.count("noteCount", Int.MAX_VALUE)) { j ->
+                    if (j > 0) expect(',')
+                    notes += record("$path/notes/$j", 2).toTripNote()
+                }
+                expect(']')
+            }
             expect('}')
-            accept(ArchiveTrip(trip, photos, places).also { it.validate() })
+            accept(ArchiveTrip(trip, photos, places, notes).also { it.validate() })
         }
         expect(']')
         expect(',')

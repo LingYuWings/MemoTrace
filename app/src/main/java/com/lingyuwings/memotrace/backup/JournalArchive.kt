@@ -49,6 +49,7 @@ internal object JournalArchive {
             json("index.json", JsonObject().apply { addProperty("tripCount", trips.size) })
             val ids = HashSet<String>()
             trips.forEachIndexed { index, row ->
+                valid(row.notes.isEmpty()) // Legacy ZIP has no note records.
                 row.validate()
                 valid(ids.add(row.trip.backupId))
                 val dir = "trips/$index"

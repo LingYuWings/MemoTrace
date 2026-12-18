@@ -3,8 +3,8 @@
     <string name="backup_summary">导出所有旅行记录和照片索引。JSON 不含图片，请另行备份原图。可恢复 JSON 和旧版 ZIP。</string>
     <string name="backup_json_export">导出 JSON</string>
     <string name="backup_restore">恢复备份</string>
-    <string name="backup_json_explanation">文件包含旅行记录、拍摄时间、位置和备注，不含原图或缩略图。请另行备份原图，换机或重装后需要重新关联照片。</string>
-    <string name="backup_json_plain_warning">任何拿到明文 JSON 的人都能查看行程和备注。请保存在可信位置。</string>
+    <string name="backup_json_explanation">文件包含旅行记录、拍摄时间、位置、备注和旅行笔记，不含原图或缩略图。请另行备份原图，换机或重装后需要重新关联照片。</string>
+    <string name="backup_json_plain_warning">任何拿到明文 JSON 的人都能查看行程、备注和旅行笔记。请保存在可信位置。</string>
     <string name="backup_json_success">已导出 %1$s 和 %2$s 的索引。JSON 不含照片，请另行备份原图。</string>
     <string name="backup_json_failed">JSON 导出失败，请检查保存位置和可用空间。请勿使用未完成的文件。</string>
     <string name="backup_export_destination">选择保存位置</string>

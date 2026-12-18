@@ -3,8 +3,8 @@
     <string name="backup_summary">Export all trips and a photo index. JSON contains no images. Back up originals separately. Restore from JSON or a legacy ZIP.</string>
     <string name="backup_json_export">Export JSON</string>
     <string name="backup_restore">Restore backup</string>
-    <string name="backup_json_explanation">The file includes trips, capture times, locations and notes. It contains no images or thumbnails. Back up the originals separately so you can relink them after reinstalling or switching devices.</string>
-    <string name="backup_json_plain_warning">Anyone with the unencrypted JSON file can read your trips and notes. Store it somewhere safe.</string>
+    <string name="backup_json_explanation">The file includes trips, capture times, locations, captions and trip notes. It contains no images or thumbnails. Back up the originals separately so you can relink them after reinstalling or switching devices.</string>
+    <string name="backup_json_plain_warning">Anyone with the unencrypted JSON file can read your trips, captions and trip notes. Store it somewhere safe.</string>
     <string name="backup_json_success">Exported %1$s and an index of %2$s. JSON contains no images. Back up originals separately.</string>
     <string name="backup_json_failed">JSON export failed. Check the destination and available space. Do not use the incomplete file.</string>
     <string name="backup_export_destination">Choose where to save</string>

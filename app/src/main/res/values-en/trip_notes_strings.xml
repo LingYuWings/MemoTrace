@@ -1,0 +1,20 @@
+<resources>
+    <string name="trip_notes">Notes</string>
+    <string name="notes_new">New note</string>
+    <string name="notes_edit">Edit note</string>
+    <string name="notes_read">Trip note</string>
+    <string name="notes_empty">No notes yet</string>
+    <string name="notes_empty_hint">Tap “New note” to write about your trip. You can start without photos.</string>
+    <string name="notes_body">Note</string>
+    <string name="notes_delete">Delete note</string>
+    <string name="notes_delete_title">Delete this note?</string>
+    <string name="notes_delete_hint">This cannot be undone. Your trip and photos will be kept.</string>
+    <string name="notes_discard_title">Discard changes?</string>
+    <string name="notes_discard_hint">You will lose your unsaved edits.</string>
+    <string name="notes_discard">Discard</string>
+    <string name="notes_change_day">Change trip date</string>
+    <string name="notes_choose_date">OK</string>
+    <string name="notes_save_failed">Could not save. Your draft is still here. Try again.</string>
+    <string name="notes_delete_failed">Could not delete the note. Try again.</string>
+    <string name="notes_too_long">Note too long. Character limit · %1$d</string>
+</resources>

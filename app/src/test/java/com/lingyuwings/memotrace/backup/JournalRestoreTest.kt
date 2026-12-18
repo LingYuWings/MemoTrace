@@ -129,7 +129,7 @@ class JournalRestoreTest {
         storage = JournalBackup(context, database)
         val local = database.tripDao().insert(Trip("本机"))
         assertTrue(runCatching { storage.restore(file, "wrong".toCharArray()) }.exceptionOrNull() is BackupPasswordException)
-        file.writeText(data.replace("\"version\":1", "\"version\":2"))
+        file.writeText(data.replace("\"version\":1", "\"version\":3"))
         assertTrue(runCatching { storage.restore(file, secret) }.exceptionOrNull() is BackupVersionException)
         val offset = data.indexOf("\"checksum\":\"") + "\"checksum\":\"".length
         val changed = data.replaceRange(offset, offset + 1, if (data[offset] == 'A') "B" else "A")

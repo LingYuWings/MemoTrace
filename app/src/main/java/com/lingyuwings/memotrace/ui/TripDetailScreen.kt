@@ -5,10 +5,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -16,6 +18,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -37,9 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
@@ -56,6 +62,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun TripDetailScreen(
     tripId: Long,
+    notes: TripNotesViewModel,
     trips: List<Trip>?,
     photos: List<TripPhoto>,
     groupLabels: List<PlaceGroupLabel>,
@@ -78,6 +85,7 @@ internal fun TripDetailScreen(
     val journal = PhotoJournalActions(trip?.coverPhotoId, onSavePhotoJournal)
     val context = LocalContext.current
     var page by rememberSaveable(tripId) { mutableStateOf(TripPage.Timeline) }
+    val noteListState = rememberLazyListState()
     var editingLocationPhotoIds by rememberSaveable(tripId) { mutableStateOf(emptyList<Long>()) }
     var selectionResetNonce by remember(tripId) { mutableIntStateOf(0) }
     var selectedGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
@@ -104,6 +112,14 @@ internal fun TripDetailScreen(
         scrollBehavior.state.contentOffset = 0f
     }
 
+    if (page == TripPage.Notes) {
+        val panel = notes.editor.panel
+        if (panel != null) {
+            TripNoteScreen(panel, notes.editor)
+            return
+        }
+    }
+
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
@@ -124,7 +140,7 @@ internal fun TripDetailScreen(
                     }
                 },
                 actions = {
-                    if (trip != null) {
+                    if (trip != null && page != TripPage.Notes) {
                         Box {
                             IconButton(onClick = { menuExpanded = true }) {
                                 Icon(
@@ -167,7 +183,13 @@ internal fun TripDetailScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            if (trip != null && page != TripPage.Map && !importing) {
+            if (trip != null && page == TripPage.Notes) {
+                ExtendedFloatingActionButton(
+                    text = { Text(stringResource(R.string.notes_new)) },
+                    icon = { Icon(painterResource(R.drawable.ic_edit), contentDescription = null) },
+                    onClick = { notes.editor.create() },
+                )
+            } else if (trip != null && page != TripPage.Map && !importing) {
                 ExtendedFloatingActionButton(
                     text = { Text(stringResource(R.string.photo_add)) },
                     icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
@@ -182,7 +204,7 @@ internal fun TripDetailScreen(
                 trip == null -> EmptyPage(R.string.trip_missing)
                 else -> {
                     PhotoImportStatus(importState, onCancelImport)
-                    PrimaryTabRow(selectedTabIndex = page.ordinal) {
+                    val tabs: @Composable () -> Unit = {
                         TripPage.entries.forEach { tab ->
                             Tab(
                                 selected = tab == page,
@@ -196,6 +218,13 @@ internal fun TripDetailScreen(
                             )
                         }
                     }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        if (maxWidth < 356.dp * LocalDensity.current.fontScale) {
+                            PrimaryScrollableTabRow(selectedTabIndex = page.ordinal, edgePadding = 0.dp, tabs = tabs)
+                        } else {
+                            PrimaryTabRow(selectedTabIndex = page.ordinal, tabs = tabs)
+                        }
+                    }
                     AnimatedContent(
                         targetState = page,
                         transitionSpec = {
@@ -205,6 +234,10 @@ internal fun TripDetailScreen(
                         label = "trip page",
                     ) { current ->
                         when (current) {
+                            TripPage.Notes -> {
+                                val entries by notes.notes.collectAsStateWithLifecycle(initialValue = null)
+                                TripNotesList(entries, noteListState, notes.editor::open)
+                            }
                             TripPage.Timeline -> PhotoTimeline(
                                 journal = journal,
                                 photos = photos,
@@ -305,6 +338,7 @@ private enum class TripPage(val title: Int) {
     Timeline(R.string.trip_timeline),
     Groups(R.string.trip_groups),
     Map(R.string.trip_map),
+    Notes(R.string.trip_notes),
 }
 
 @Composable
