@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MemoTrace Journal v1",
+  "oneOf": [{"$ref": "#/$defs/plain"}, {"$ref": "#/$defs/protected"}],
+  "$defs": {
+    "plain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["header", "index", "trips", "checksum"],
+      "properties": {
+        "header": {"$ref": "#/$defs/plainHeader"},
+        "index": {"$ref": "#/$defs/index"},
+        "trips": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["trip", "photos", "places"],
+            "properties": {
+              "trip": {"$ref": "#/$defs/trip"},
+              "photos": {"type": "array", "items": {"$ref": "#/$defs/photo"}},
+              "places": {"type": "array", "items": {"$ref": "#/$defs/place"}}
+            }
+          }
+        },
+        "checksum": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "protected": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["header", "index", "trips", "checksum"],
+      "properties": {
+        "header": {"$ref": "#/$defs/protectedHeader"},
+        "index": {"$ref": "#/$defs/ciphertext"},
+        "trips": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["trip", "photos", "places"],
+            "properties": {
+              "trip": {"$ref": "#/$defs/ciphertext"},
+              "photos": {"type": "array", "items": {"$ref": "#/$defs/ciphertext"}},
+              "places": {"type": "array", "items": {"$ref": "#/$defs/ciphertext"}}
+            }
+          }
+        },
+        "checksum": {"type": "string", "pattern": "^[A-Za-z0-9+/]{80}$"}
+      }
+    },
+    "plainHeader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "version", "encryption"],
+      "properties": {
+        "format": {"const": "MemoTraceJournal"},
+        "version": {"const": 1},
+        "encryption": {"const": "none"}
+      }
+    },
+    "protectedHeader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "version", "encryption", "kdf", "iterations", "salt"],
+      "properties": {
+        "format": {"const": "MemoTraceJournal"},
+        "version": {"const": 1},
+        "encryption": {"const": "AES-256-GCM"},
+        "kdf": {"const": "PBKDF2WithHmacSHA256"},
+        "iterations": {"const": 600000},
+        "salt": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
+      }
+    },
+    "ciphertext": {
+      "type": "string",
+      "minLength": 40,
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+      "contentEncoding": "base64"
+    },
+    "index": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exportedAt", "tripCount"],
+      "properties": {
+        "exportedAt": {"type": "string", "format": "date-time", "pattern": "Z$"},
+        "tripCount": {"type": "integer", "minimum": 0}
+      }
+    },
+    "trip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backupId", "title", "captureTimeZoneId", "note", "coverPhotoId", "photoCount", "labelCount"],
+      "properties": {
+        "backupId": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        "title": {"type": "string", "minLength": 1},
+        "captureTimeZoneId": {"type": ["string", "null"]},
+        "note": {"type": ["string", "null"]},
+        "coverPhotoId": {"type": ["integer", "null"], "minimum": 1},
+        "photoCount": {"type": "integer", "minimum": 0},
+        "labelCount": {"type": "integer", "minimum": 0}
+      }
+    },
+    "photo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "contentHash",
+        "capturedAtMillis",
+        "capturedAtText",
+        "captureTimeSource",
+        "captureOffset",
+        "originalLatitude",
+        "originalLongitude",
+        "manualLatitude",
+        "manualLongitude",
+        "note"
+      ],
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "contentHash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "capturedAtMillis": {"type": ["integer", "null"]},
+        "capturedAtText": {"type": ["string", "null"]},
+        "captureTimeSource": {"enum": ["EXIF", "MEDIA", null]},
+        "captureOffset": {"type": ["string", "null"]},
+        "originalLatitude": {"type": ["number", "null"], "minimum": -90, "maximum": 90},
+        "originalLongitude": {"type": ["number", "null"], "minimum": -180, "maximum": 180},
+        "manualLatitude": {"type": ["number", "null"], "minimum": -90, "maximum": 90},
+        "manualLongitude": {"type": ["number", "null"], "minimum": -180, "maximum": 180},
+        "note": {"type": ["string", "null"]}
+      }
+    },
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "name", "anchorLatitude", "anchorLongitude", "note"],
+      "properties": {
+        "key": {"type": "string", "minLength": 1},
+        "name": {"type": "string"},
+        "anchorLatitude": {"type": "number", "minimum": -90, "maximum": 90},
+        "anchorLongitude": {"type": "number", "minimum": -180, "maximum": 180},
+        "note": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

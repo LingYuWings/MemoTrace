@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.photo.TripPhoto
+import com.lingyuwings.memotrace.photo.PENDING_THUMBNAIL
 import com.lingyuwings.memotrace.photo.photoThumbnailFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -656,6 +657,20 @@ internal fun PhotoThumbnailFile(
     contentScale: ContentScale = ContentScale.Crop,
 ) {
     val context = LocalContext.current
+    if (fileName == PENDING_THUMBNAIL) {
+        Box(
+            modifier.size(88.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_photo),
+                contentDescription = stringResource(R.string.backup_photo_pending),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+        return
+    }
     val image by key(fileName) {
         produceState(
             initialValue = photoThumbnailCache.get(fileName)?.asImageBitmap(),

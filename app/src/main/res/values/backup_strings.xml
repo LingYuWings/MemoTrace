@@ -1,23 +1,24 @@
 <resources>
     <string name="backup_title">本地备份与恢复</string>
-    <string name="backup_summary">把所有旅行、时间线、位置、备注、封面和缩略图保存为 ZIP。备份不含原图、相册访问地址或地图密钥。</string>
-    <string name="backup_export">导出备份</string>
+    <string name="backup_summary">导出所有旅行记录和照片索引。JSON 不含图片，请另行备份原图。可恢复 JSON 和旧版 ZIP。</string>
+    <string name="backup_json_export">导出 JSON</string>
     <string name="backup_restore">恢复备份</string>
+    <string name="backup_json_explanation">文件包含旅行记录、拍摄时间、位置、备注和旅行笔记，不含原图或缩略图。请另行备份原图，换机或重装后需要重新关联照片。</string>
+    <string name="backup_json_plain_warning">任何拿到明文 JSON 的人都能查看行程、备注和旅行笔记。请保存在可信位置。</string>
+    <string name="backup_json_success">已导出 %1$s 和 %2$s 的索引。JSON 不含照片，请另行备份原图。</string>
+    <string name="backup_json_failed">JSON 导出失败，请检查保存位置和可用空间。请勿使用未完成的文件。</string>
     <string name="backup_export_destination">选择保存位置</string>
     <string name="backup_restore_confirm">确认恢复</string>
-    <string name="backup_restore_explanation">只添加本机没有的旅行。已存在的旅行会跳过，保留本机编辑。恢复后无需相册权限即可查看缩略图。</string>
+    <string name="backup_restore_explanation">只添加本机没有的旅行，已有旅行和编辑会保留。JSON 恢复后可直接查看时间线和足迹，再批量关联原图。旧版 ZIP 还会恢复缩略图。</string>
     <string name="backup_encrypt">使用密码加密</string>
     <string name="backup_password">备份密码</string>
     <string name="backup_password_repeat">再次输入密码</string>
     <string name="backup_password_mismatch">两次输入的密码不一致</string>
     <string name="backup_password_hint">请妥善保管密码。迹忆不保存密码，忘记后无法恢复加密备份。</string>
     <string name="backup_restore_hint">加密备份需要密码，明文备份请留空。</string>
-    <string name="backup_plain_warning">明文 ZIP 中的照片缩略图、拍摄时间、位置和备注可被任何拿到文件的人查看。请保存在可信位置。</string>
     <string name="backup_export_running">正在导出旅行…</string>
     <string name="backup_restore_running">正在检查备份并恢复旅行…</string>
-    <string name="backup_export_success">已导出 %1$s、%2$s，包含记录与缩略图。</string>
     <string name="backup_restore_success">已恢复 %1$s、%2$s，跳过本机已有的 %3$s。</string>
-    <string name="backup_export_failed">导出失败，请检查保存位置、可用空间与缩略图是否完整。请勿使用未完成的文件。</string>
     <string name="backup_restore_failed">恢复失败，请检查文件访问权限和可用空间。原有旅行未被修改。</string>
     <string name="backup_password_error">需要正确的备份密码，或加密内容已损坏。请检查后重试。</string>
     <string name="backup_invalid">文件损坏或不是有效的迹忆备份，未导入旅行。</string>
@@ -27,5 +28,14 @@
     <string name="backup_export_cancelled">已取消导出，请勿使用未完成的文件。</string>
     <string name="backup_restore_cancelled">已停止恢复，原有旅行未被修改。</string>
     <string name="backup_photo_thumbnail">仅有备份缩略图</string>
-    <string name="backup_photo_reconnect">尚未关联原图。向本次旅行重新添加同一份原始文件即可关联，不会重复添加照片。</string>
+    <string name="backup_photo_reconnect">可在「设置 → 本地备份与恢复」批量关联原图，或向本次旅行重新添加同一份原始文件。</string>
+    <string name="backup_photo_pending">待关联原图</string>
+    <string name="backup_pending_count">还有 %1$d 条照片记录待关联</string>
+    <string name="backup_relink">批量关联原图</string>
+    <string name="backup_relink_hint">选择原始照片，迹忆会在本机按文件内容匹配所有旅行，不添加无关照片。允许读取照片位置有助于匹配含 GPS 的原件，拒绝后仍可选文件。</string>
+    <string name="backup_relink_progress">正在检查文件 %1$d / %2$d</string>
+    <string name="backup_relink_done">本次匹配完成</string>
+    <string name="backup_relink_cancelled">已停止，已关联的照片会保留。可重新选择文件继续。</string>
+    <string name="backup_relink_counts">已关联 %1$d 条 · 未关联 %2$d 条 · 失败文件 %3$d 个</string>
+    <string name="backup_relink_failed">无法继续关联。已完成的关联会保留，请重新选择原始文件。</string>
 </resources>

@@ -11,14 +11,21 @@ import com.lingyuwings.memotrace.photo.CaptureTimeSource
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.trip.PlaceGroupLabel
 import com.lingyuwings.memotrace.trip.Trip
+import com.lingyuwings.memotrace.trip.TripNote
 import java.io.StringReader
 import java.time.DateTimeException
 import java.time.ZoneId
 import java.time.ZoneOffset
 
-internal data class ArchiveTrip(val trip: Trip, val photos: List<TripPhoto>, val labels: List<PlaceGroupLabel>) {
+internal data class ArchiveTrip(
+    val trip: Trip,
+    val photos: List<TripPhoto>,
+    val labels: List<PlaceGroupLabel>,
+    val notes: List<TripNote> = emptyList(),
+) {
     fun validate() {
         valid(trip.title.isNotBlank() && trip.backupId.matches(backupIdPattern))
+        valid(notes.all { it.isValid() })
         val ids = HashSet<Long>()
         val hashes = HashSet<String>()
         try {
@@ -52,7 +59,7 @@ private val backupIdPattern = Regex("[0-9a-f]{32}")
 private val hashPattern = Regex("[0-9a-f]{64}")
 
 // Deliberately whitelist fields. Never serialize Android source URIs, file paths, settings or SDK keys.
-internal fun ArchiveTrip.toJson() = JsonObject().apply {
+internal fun ArchiveTrip.toJson(includeNotes: Boolean = false) = JsonObject().apply {
     addProperty("backupId", trip.backupId)
     addProperty("title", trip.title)
     addProperty("captureTimeZoneId", trip.captureTimeZoneId)
@@ -60,7 +67,15 @@ internal fun ArchiveTrip.toJson() = JsonObject().apply {
     addProperty("coverPhotoId", trip.coverPhotoId)
     addProperty("photoCount", photos.size)
     addProperty("labelCount", labels.size)
+    if (includeNotes) addProperty("noteCount", notes.size)
 }
+
+internal fun TripNote.toJson() = JsonObject().apply {
+    addProperty("day", day)
+    addProperty("body", body)
+}
+
+internal fun JsonObject.toTripNote() = TripNote(tripId = 0, day = string("day"), body = string("body"))
 
 internal fun JsonObject.toTrip() = Trip(
     title = string("title"),
@@ -70,10 +85,10 @@ internal fun JsonObject.toTrip() = Trip(
     backupId = string("backupId"),
 )
 
-internal fun TripPhoto.toJson(extension: String) = JsonObject().apply {
+internal fun TripPhoto.toJson(extension: String? = null) = JsonObject().apply {
     addProperty("id", id)
     addProperty("contentHash", contentHash)
-    addProperty("thumbnail", extension)
+    if (extension != null) addProperty("thumbnail", extension)
     addProperty("capturedAtMillis", capturedAtMillis)
     addProperty("capturedAtText", capturedAtText)
     addProperty("captureTimeSource", captureTimeSource)

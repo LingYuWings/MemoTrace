@@ -15,7 +15,7 @@ import java.util.zip.ZipOutputStream
 
 private const val MANIFEST = "manifest.json"
 private const val CHECKSUM = "checksum.sha256"
-private const val MAX_JSON_BYTES = 1024 * 1024
+internal const val MAX_JSON_BYTES = 1024 * 1024
 internal const val MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
 
 /** One bounded record per item, with no fixed number of photos per trip. Paths are never extracted. */
@@ -49,6 +49,7 @@ internal object JournalArchive {
             json("index.json", JsonObject().apply { addProperty("tripCount", trips.size) })
             val ids = HashSet<String>()
             trips.forEachIndexed { index, row ->
+                valid(row.notes.isEmpty()) // Legacy ZIP has no note records.
                 row.validate()
                 valid(ids.add(row.trip.backupId))
                 val dir = "trips/$index"
@@ -124,7 +125,7 @@ internal object JournalArchive {
     }
 }
 
-private fun MessageDigest.include(name: String, data: ByteArray) {
+internal fun MessageDigest.include(name: String, data: ByteArray) {
     update(name.encodeToByteArray())
     update(ByteBuffer.allocate(4).putInt(data.size).array())
     update(data)

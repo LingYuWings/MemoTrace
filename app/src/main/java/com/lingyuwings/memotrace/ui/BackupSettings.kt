@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -44,17 +45,19 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.photo.MediaAccess
 import java.time.LocalDate
 
 @Composable
 internal fun BackupSettings(controller: BackupController) {
     val state by controller.state.collectAsStateWithLifecycle()
-    val busy = state is BackupState.Running
+    val busy = state.busy
+    val pending by controller.pendingCount.collectAsStateWithLifecycle(initialValue = 0)
     var exporting by remember { mutableStateOf(false) }
     var source by remember { mutableStateOf<Uri?>(null) }
-    val create = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip"), controller::exportTo,
-    )
+    val createJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
+        controller.exportTo(it)
+    }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { source = it }
 
     Column(
@@ -68,13 +71,18 @@ internal fun BackupSettings(controller: BackupController) {
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(enabled = !busy, onClick = { exporting = true }) {
-                Text(stringResource(R.string.backup_export))
+                Text(stringResource(R.string.backup_json_export))
             }
             OutlinedButton(
                 enabled = !busy,
                 onClick = {
                     try {
-                        open.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                        open.launch(
+                            arrayOf(
+                                "application/json", "text/json", "text/plain", "application/zip",
+                                "application/x-zip-compressed", "application/octet-stream",
+                            ),
+                        )
                     } catch (_: ActivityNotFoundException) {
                         controller.pickerFailed()
                     }
@@ -83,6 +91,14 @@ internal fun BackupSettings(controller: BackupController) {
         }
         val message = when (val current = state) {
             BackupState.Idle -> null
+            is BackupState.Relinking -> with(current.progress) {
+                val heading = when (current.status) {
+                    RelinkStatus.RUNNING -> stringResource(R.string.backup_relink_progress, processed, total)
+                    RelinkStatus.COMPLETED -> stringResource(R.string.backup_relink_done)
+                    RelinkStatus.CANCELLED -> stringResource(R.string.backup_relink_cancelled)
+                }
+                heading + "\n" + stringResource(R.string.backup_relink_counts, matched, remaining, failed)
+            }
             is BackupState.Running -> stringResource(
                 if (current.export) R.string.backup_export_running else R.string.backup_restore_running,
             )
@@ -90,11 +106,14 @@ internal fun BackupSettings(controller: BackupController) {
             is BackupState.Completed -> with(current.result) {
                 val tripCount = pluralStringResource(R.plurals.trip_count, trips, trips)
                 val photoCount = pluralStringResource(R.plurals.home_photo_count, photos, photos)
-                if (current.export) stringResource(R.string.backup_export_success, tripCount, photoCount)
-                else stringResource(
-                    R.string.backup_restore_success, tripCount, photoCount,
-                    pluralStringResource(R.plurals.trip_count, skipped, skipped),
-                )
+                if (current.export) {
+                    stringResource(R.string.backup_json_success, tripCount, photoCount)
+                } else {
+                    stringResource(
+                        R.string.backup_restore_success, tripCount, photoCount,
+                        pluralStringResource(R.plurals.trip_count, skipped, skipped),
+                    )
+                }
             }
         }
         if (message != null) {
@@ -105,9 +124,18 @@ internal fun BackupSettings(controller: BackupController) {
             )
         }
         if (busy) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            val progress = (state as? BackupState.Relinking)?.progress
+            if (progress == null) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(
+                    progress = { progress.processed.toFloat() / progress.total.coerceAtLeast(1) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             TextButton(onClick = controller::cancel) { Text(stringResource(R.string.cancel)) }
         }
+        RelinkPicker(controller, pending, busy)
     }
 
     if (exporting) {
@@ -115,7 +143,7 @@ internal fun BackupSettings(controller: BackupController) {
             exporting = false
             controller.prepareExport(password)
             try {
-                create.launch("MemoTrace-${LocalDate.now()}.zip")
+                createJson.launch("MemoTrace-${LocalDate.now()}.json")
             } catch (_: ActivityNotFoundException) {
                 controller.pickerFailed()
             }
@@ -130,7 +158,39 @@ internal fun BackupSettings(controller: BackupController) {
 }
 
 @Composable
+private fun RelinkPicker(controller: BackupController, pending: Int, busy: Boolean) {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        controller.relink(uris, pending)
+    }
+    fun selectFiles() {
+        try {
+            picker.launch(arrayOf("image/*"))
+        } catch (_: ActivityNotFoundException) {
+            controller.pickerFailed()
+        }
+    }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // Even without library access the user can grant access to individual files.
+        selectFiles()
+    }
+    if (pending > 0 && !busy) {
+        Text(stringResource(R.string.backup_pending_count, pending), style = MaterialTheme.typography.titleSmall)
+        Text(stringResource(R.string.backup_relink_hint), style = MaterialTheme.typography.bodyMedium)
+        OutlinedButton(
+            onClick = {
+                if (MediaAccess.hasAllAccess(context)) selectFiles()
+                else permissions.launch(MediaAccess.requestedPermissions())
+            },
+        ) {
+            Text(stringResource(R.string.backup_relink))
+        }
+    }
+}
+
+@Composable
 private fun BackupDialog(export: Boolean, onDismiss: () -> Unit, onConfirm: (CharArray) -> Unit) {
+    val title = if (export) R.string.backup_json_export else R.string.backup_restore
     // Passwords deliberately do not participate in saveable state or activity results.
     var encrypted by remember { mutableStateOf(true) }
     var password by remember { mutableStateOf("") }
@@ -139,13 +199,14 @@ private fun BackupDialog(export: Boolean, onDismiss: () -> Unit, onConfirm: (Cha
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        title = { Text(stringResource(if (export) R.string.backup_export else R.string.backup_restore)) },
+        title = { Text(stringResource(title)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (export) {
+                    Text(stringResource(R.string.backup_json_explanation))
                     Row(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .toggleable(encrypted, role = Role.Switch) { encrypted = it },
@@ -158,7 +219,7 @@ private fun BackupDialog(export: Boolean, onDismiss: () -> Unit, onConfirm: (Cha
                     if (encrypted) {
                         Text(stringResource(R.string.backup_password_hint))
                     } else {
-                        Text(stringResource(R.string.backup_plain_warning), color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.backup_json_plain_warning), color = MaterialTheme.colorScheme.error)
                     }
                 } else {
                     Text(stringResource(R.string.backup_restore_explanation))

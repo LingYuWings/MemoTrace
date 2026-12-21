@@ -160,6 +160,7 @@ fun MemoTraceApp(
                 .collectAsStateWithLifecycle(initialValue = emptyList())
             TripDetailScreen(
                 tripId = id,
+                notes = viewModel(),
                 trips = trips,
                 photos = photos,
                 groupLabels = groupLabels,
