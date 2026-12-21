@@ -156,6 +156,46 @@ class PlaceGroupsTest {
         assertEquals(groups[2].routeAnchor, nonAdjacent.to)
     }
 
+    @Test
+    fun sparseTripsKeepTheSameMovingCentersAndChronologicalTieBreaks() {
+        // Remote stops do not affect a local sequence, even across a pole or the date line.
+        val remote = (1L..160L).map { photo(it, it, -40.0, it * 0.1) }
+        val offsets = listOf(
+            0.001, -0.001, 0.0, 0.0018, 0.0021, 0.0024, 0.0027, 0.003,
+            179.9996, -179.9996, -179.9989, -179.9985,
+        )
+        val local = offsets.mapIndexed { index, lon ->
+            val id = index + 201L
+            photo(id, id, 0.0, lon)
+        } + listOf(
+            photo(250, 250, 89.9998, 90.0),
+            photo(251, 251, 89.9998, -90.0),
+            photo(252, null, null, null),
+        )
+        val expected = buildPhotoPlaceGroups(local)
+        assertEquals(listOf(201L, 203L), expected.first().photos.take(2).map { it.id })
+        assertEquals(listOf(250L, 251L), expected.last().photos.map { it.id })
+        val actual = buildPhotoPlaceGroups((local + remote).reversed()).drop(remote.size)
+        assertEquals(expected.map { it.copy(index = it.index + remote.size) }, actual)
+    }
+
+    @Test
+    fun zoomedMarkersRespectWrappedPixelsAndMovingCentersOnLargeTrips() {
+        val remote = (1L..160L).map { photo(it, it, -40.0, it * 0.1) }
+        val local = (0..30).map { i ->
+            val id = i + 201L
+            val lon = (179.997 + i * 0.002 + 180.0) % 360.0 - 180.0
+            photo(id, id, 0.0, lon)
+        }
+        val all = buildPhotoPlaceGroups(remote + local)
+        val nearby = all.drop(remote.size)
+        for (zoom in listOf(14.25, 15.0, 16.0, 17.5)) {
+            val expected = clusterMapGroups(nearby, zoom, 140.0)
+            val actual = clusterMapGroups(all, zoom, 140.0).drop(remote.size)
+            assertEquals(expected, actual)
+        }
+    }
+
     private fun photo(id: Long, millis: Long?, lat: Double?, lon: Double?) = TripPhoto(
         tripId = 1L,
         sourceUri = "content://media/$id",

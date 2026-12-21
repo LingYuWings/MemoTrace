@@ -6,7 +6,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.max
-import kotlin.math.min
 
 internal const val ALL_ALBUMS_KEY = "__all__"
 internal const val UNKNOWN_ALBUM_KEY = "__other__"
@@ -23,6 +22,31 @@ internal data class LibraryDayGroup(
     val images: List<LibraryImage>,
 )
 
+/** One ordered index covers album previews, cross-album selection and the final URI lookup. */
+internal class LibraryCatalog(images: List<LibraryImage>, label: (Int) -> String) {
+    val byId = sortLibraryImagesNewestFirst(images).associateBy { it.id }
+    val albums = buildLibraryAlbums(byId.values, label)
+
+    fun gridFor(albumKey: String, zoneId: ZoneId = ZoneId.systemDefault()): LibraryGrid {
+        val days = linkedMapOf<LocalDate?, MutableList<LibraryImage>>()
+        for (image in byId.values) {
+            if (albumKey != ALL_ALBUMS_KEY && (image.bucketId ?: UNKNOWN_ALBUM_KEY) != albumKey) continue
+            val date = image.takenAtMillis?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
+            days.getOrPut(date) { mutableListOf() }.add(image)
+        }
+        return LibraryGrid(days.map { (date, items) -> LibraryDayGroup(date, items) })
+    }
+}
+
+internal class LibraryGrid(val days: List<LibraryDayGroup>) {
+    val orderedIds = buildList<Long> {
+        for (day in days) day.images.mapTo(this) { it.id }
+    }
+    val indexById = buildMap(orderedIds.size) {
+        orderedIds.forEachIndexed { index, id -> put(id, index) }
+    }
+}
+
 internal data class DragSelectionResult(
     val selectedIds: List<Long>,
     val hitLimit: Boolean,
@@ -32,12 +56,11 @@ internal data class DragSelectionResult(
  * Builds the album filter list with all photos first, prioritizing the Camera album next and
  * sorting remaining folders by photo count descending (then newest cover image).
  */
-internal fun buildLibraryAlbums(
-    images: List<LibraryImage>,
+private fun buildLibraryAlbums(
+    sorted: Collection<LibraryImage>,
     label: (Int) -> String,
 ): List<LibraryAlbum> {
-    if (images.isEmpty()) return emptyList()
-    val sorted = sortLibraryImagesNewestFirst(images)
+    if (sorted.isEmpty()) return emptyList()
     val allAlbum = LibraryAlbum(
         key = ALL_ALBUMS_KEY,
         displayName = label(R.string.album_all_photos),
@@ -63,35 +86,7 @@ internal fun buildLibraryAlbums(
     return listOf(allAlbum) + buckets
 }
 
-internal fun filterLibraryImagesByAlbum(
-    images: List<LibraryImage>,
-    albumKey: String,
-): List<LibraryImage> {
-    if (albumKey == ALL_ALBUMS_KEY) return images
-    return images.filter { (it.bucketId ?: UNKNOWN_ALBUM_KEY) == albumKey }
-}
-
-/**
- * Sorts device gallery photos newest-to-oldest (descending timestamp, unknown dates last)
- * and groups them by local calendar date, matching Xiaomi Gallery browsing order.
- */
-internal fun groupLibraryImagesByDayNewestFirst(
-    images: List<LibraryImage>,
-    zoneId: ZoneId = ZoneId.systemDefault(),
-): List<LibraryDayGroup> {
-    if (images.isEmpty()) return emptyList()
-    val sorted = sortLibraryImagesNewestFirst(images)
-    val grouped = LinkedHashMap<LocalDate?, MutableList<LibraryImage>>()
-    for (image in sorted) {
-        val date = image.takenAtMillis?.let { millis ->
-            Instant.ofEpochMilli(millis).atZone(zoneId).toLocalDate()
-        }
-        grouped.getOrPut(date) { mutableListOf() }.add(image)
-    }
-    return grouped.map { (date, dayImages) -> LibraryDayGroup(date = date, images = dayImages) }
-}
-
-internal fun sortLibraryImagesNewestFirst(images: List<LibraryImage>): List<LibraryImage> =
+private fun sortLibraryImagesNewestFirst(images: List<LibraryImage>): List<LibraryImage> =
     images.sortedWith(
         compareBy<LibraryImage> { it.takenAtMillis == null }
             .thenByDescending { it.takenAtMillis ?: Long.MIN_VALUE }
@@ -113,18 +108,10 @@ internal fun applyDragSelectionRange(
     if (orderedIds.isEmpty()) return DragSelectionResult(initialSelection, hitLimit = false)
     val clampedAnchor = anchorIndex.coerceIn(0, orderedIds.lastIndex)
     val clampedCurrent = currentIndex.coerceIn(0, orderedIds.lastIndex)
-    val start = min(clampedAnchor, clampedCurrent)
-    val end = max(clampedAnchor, clampedCurrent)
-
-    // Traverse in drag direction so hitting maxSelection fills closest to where the drag started.
-    val rangeIds = if (clampedCurrent >= clampedAnchor) {
-        (start..end).map { orderedIds[it] }
-    } else {
-        (end downTo start).map { orderedIds[it] }
-    }
-
+    // Respect drag direction and avoid copying the entire range on every pointer move.
+    val range = if (clampedCurrent >= clampedAnchor) clampedAnchor..clampedCurrent else clampedAnchor downTo clampedCurrent
     if (!selectMode) {
-        val removeSet = rangeIds.toHashSet()
+        val removeSet = range.mapTo(HashSet()) { orderedIds[it] }
         return DragSelectionResult(
             selectedIds = initialSelection.filterNot { it in removeSet },
             hitLimit = false,
@@ -135,14 +122,14 @@ internal fun applyDragSelectionRange(
     val result = initialSelection.toMutableList()
     val existing = result.toHashSet()
     var hitLimit = false
-    for (id in rangeIds) {
-        if (id in existing) continue
+    for (index in range) {
+        val id = orderedIds[index]
+        if (!existing.add(id)) continue
         if (result.size >= cap) {
             hitLimit = true
             break
         }
         result.add(id)
-        existing.add(id)
     }
     return DragSelectionResult(selectedIds = result, hitLimit = hitLimit)
 }

@@ -44,8 +44,19 @@ data class TripNote(
     }
 }
 
+data class TripNoteSummary(val tripId: Long, val noteCount: Int, val firstDay: String, val lastDay: String)
+
 @Dao
 interface TripNoteDao {
+    // The tripId/day index covers this query. No journal bodies are needed on the home screen.
+    @Query(
+        """
+        SELECT tripId, COUNT(*) AS noteCount, MIN(day) AS firstDay, MAX(day) AS lastDay
+        FROM trip_notes GROUP BY tripId
+        """,
+    )
+    fun observeSummaries(): Flow<List<TripNoteSummary>>
+
     @Query("SELECT * FROM trip_notes WHERE tripId = :tripId ORDER BY day DESC, id DESC")
     fun observe(tripId: Long): Flow<List<TripNote>>
 

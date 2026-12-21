@@ -44,10 +44,6 @@ fun MemoTraceApp(
 ) {
     val controller = rememberNavController()
     val context = LocalContext.current
-    val trips by model.trips.collectAsStateWithLifecycle()
-    val photoCounts by model.photoCounts.collectAsStateWithLifecycle()
-    val tripSummaries by model.tripSummaries.collectAsStateWithLifecycle()
-    val imports by model.imports.collectAsStateWithLifecycle()
     var pendingTripId by rememberSaveable { mutableStateOf<Long?>(null) }
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(),
@@ -75,7 +71,7 @@ fun MemoTraceApp(
     val openSettings: () -> Unit = { controller.navigate("settings") { launchSingleTop = true } }
     val openApiKeySettings: () -> Unit = { controller.navigate("settings/api-key") { launchSingleTop = true } }
     val openPhotoFiles: (Long) -> Unit = { id ->
-        if (pendingTripId == null && imports[id] !is PhotoImportState.Running) {
+        if (pendingTripId == null && model.imports.value[id] !is PhotoImportState.Running) {
             pendingTripId = id
             if (MediaAccess.hasAllAccess(context)) {
                 launchFilePicker()
@@ -85,7 +81,7 @@ fun MemoTraceApp(
         }
     }
     val launchSystemPicker: (Long) -> Unit = { id ->
-        if (pendingTripId == null && imports[id] !is PhotoImportState.Running) {
+        if (pendingTripId == null && model.imports.value[id] !is PhotoImportState.Running) {
             pendingTripId = id
             try {
                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -96,7 +92,7 @@ fun MemoTraceApp(
         }
     }
     val addPhotos: (Long) -> Unit = { id ->
-        if (pendingTripId == null && imports[id] !is PhotoImportState.Running) {
+        if (pendingTripId == null && model.imports.value[id] !is PhotoImportState.Running) {
             controller.navigate("trips/$id/album") { launchSingleTop = true }
         }
     }
@@ -130,10 +126,9 @@ fun MemoTraceApp(
         },
     ) {
         composable("trips") {
+            val trips by model.trips.collectAsStateWithLifecycle()
             TripListScreen(
                 trips = trips,
-                tripSummaries = tripSummaries,
-                photoCounts = photoCounts,
                 model = model,
                 themeMode = themeMode,
                 onThemeModeChange = onThemeModeChange,
@@ -154,6 +149,8 @@ fun MemoTraceApp(
             arguments = listOf(navArgument("tripId") { type = NavType.LongType }),
         ) { entry ->
             val id = requireNotNull(entry.arguments).getLong("tripId")
+            val trips by model.trips.collectAsStateWithLifecycle()
+            val imports by model.imports.collectAsStateWithLifecycle()
             val photos by remember(id) { model.observePhotos(id) }
                 .collectAsStateWithLifecycle(initialValue = emptyList())
             val groupLabels by remember(id) { model.observeGroupLabels(id) }

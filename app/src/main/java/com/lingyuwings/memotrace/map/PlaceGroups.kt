@@ -1,6 +1,7 @@
 package com.lingyuwings.memotrace.map
 
 import com.lingyuwings.memotrace.photo.TripPhoto
+import com.lingyuwings.memotrace.photo.inCaptureOrder
 import com.lingyuwings.memotrace.trip.PlaceGroupLabel
 import kotlin.math.PI
 import kotlin.math.atan
@@ -108,48 +109,49 @@ internal fun buildPhotoPlaceGroups(
     labels: List<PlaceGroupLabel> = emptyList(),
     radiusMeters: Double = PLACE_GROUP_RADIUS_METERS,
 ): List<PhotoPlaceGroup> {
-    val located = photos
-        .mapNotNull { photo -> Wgs84.from(photo.latitude, photo.longitude)?.let { photo to it } }
-        .sortedWith(
-            compareBy<Pair<TripPhoto, Wgs84>>(
-                { it.first.capturedAtMillis == null },
-                { it.first.capturedAtMillis },
-                { it.first.id },
-            ),
-        )
-    if (located.isEmpty()) return emptyList()
+    if (photos.isEmpty()) return emptyList()
 
-    class MutableGroup(firstPhoto: TripPhoto, firstCoord: Wgs84) {
-        val members = mutableListOf(firstPhoto)
-        val coords = mutableListOf(firstCoord)
-        private val mean = SphericalMean(firstCoord)
+    class MutableGroup(val order: Int, firstPhoto: TripPhoto, firstCoord: Wgs84) {
+        val members = ArrayList<TripPhoto>(1).apply { add(firstPhoto) }
+        val coords = ArrayList<Wgs84>(1).apply { add(firstCoord) }
+        private var mean: SphericalMean? = null
         var center: Wgs84 = firstCoord
 
         fun add(photo: TripPhoto, coord: Wgs84) {
             members.add(photo)
             coords.add(coord)
-            mean.add(coord)
-            center = mean.center()
+            val sum = mean ?: SphericalMean(center).also { mean = it }
+            sum.add(coord)
+            center = sum.center()
         }
     }
 
     val clusters = mutableListOf<MutableGroup>()
+    val grid = MovingCenterGrid(clusters, MutableGroup::center, geographicCells(radiusMeters))
     val latitudeLimit = radiusMeters / 110_000.0
-    for ((photo, coord) in located) {
+    for (photo in photos.inCaptureOrder()) {
+        val coord = Wgs84.from(photo.latitude, photo.longitude) ?: continue
         var nearest: MutableGroup? = null
         var shortest = Double.POSITIVE_INFINITY
-        for (candidate in clusters) {
-            if (kotlin.math.abs(candidate.center.latitude - coord.latitude) > latitudeLimit) continue
+        val cell = grid.forEachNear(coord) { candidate ->
+            if (kotlin.math.abs(candidate.center.latitude - coord.latitude) > latitudeLimit) return@forEachNear
             val distance = distanceBetween(candidate.center, coord)
-            if (distance <= radiusMeters && distance < shortest) {
+            if (distance <= radiusMeters &&
+                (distance < shortest || (distance == shortest && candidate.order < (nearest?.order ?: Int.MAX_VALUE)))
+            ) {
                 nearest = candidate
                 shortest = distance
             }
         }
-        if (nearest != null) {
-            nearest.add(photo, coord)
+        val match = nearest
+        if (match == null) {
+            val group = MutableGroup(clusters.size, photo, coord)
+            clusters.add(group)
+            grid.insert(group, cell)
         } else {
-            clusters.add(MutableGroup(photo, coord))
+            val previous = match.center
+            match.add(photo, coord)
+            grid.move(match, previous)
         }
     }
 
@@ -160,20 +162,20 @@ internal fun buildPhotoPlaceGroups(
     val unmatched = labelsByKey.toMutableMap().apply { keys.forEach { remove(it) } }
     return clusters.mapIndexed { idx, group ->
         val defaultKey = keys[idx]
-        val nearbyLabel = labelsByKey[defaultKey] ?: unmatched.values.asSequence()
-            .mapNotNull { label ->
+        val nearbyLabel = labelsByKey[defaultKey] ?: unmatched.takeIf { it.isNotEmpty() }?.values?.asSequence()
+            ?.mapNotNull { label ->
                 val anchor = Wgs84.from(label.anchorLatitude, label.anchorLongitude) ?: return@mapNotNull null
                 val dist = distanceBetween(group.center, anchor)
                 if (dist <= radiusMeters) label to dist else null
             }
-            .minByOrNull { it.second }?.first?.also { unmatched.remove(it.groupKey) }
+            ?.minByOrNull { it.second }?.first?.also { unmatched.remove(it.groupKey) }
         val anchor = group.coords.minByOrNull { distanceBetween(it, group.center) } ?: group.center
         PhotoPlaceGroup(
             key = nearbyLabel?.groupKey ?: defaultKey,
             index = idx + 1,
             customName = nearbyLabel?.name?.takeIf { it.isNotBlank() },
             center = group.center,
-            photos = group.members.toList(),
+            photos = group.members,
             routeAnchor = anchor,
             note = nearbyLabel?.note,
         )
@@ -196,11 +198,12 @@ internal fun clusterMapGroups(
     }
 
     val worldSize = tileSize * 2.0.pow(zoom)
-    class MutableCluster(firstGroup: PhotoPlaceGroup, firstPixel: WorldPixel) {
-        val items = mutableListOf(firstGroup)
+    class MutableCluster(val order: Int, val first: PhotoPlaceGroup, firstPixel: WorldPixel) {
+        var members: MutableList<PhotoPlaceGroup>? = null
         var pixelCenter: WorldPixel = firstPixel
 
         fun add(group: PhotoPlaceGroup, pixel: WorldPixel) {
+            val items = members ?: mutableListOf(first).also { members = it }
             items.add(group)
             val dx = pixel.x - pixelCenter.x
             val nearestDx = dx - kotlin.math.round(dx / worldSize) * worldSize
@@ -212,33 +215,42 @@ internal fun clusterMapGroups(
     }
 
     val merged = mutableListOf<MutableCluster>()
+    val grid = pixelGrid(merged, worldSize, clusterRadiusPx, MutableCluster::pixelCenter)
     for (group in groups) {
         val pixel = wgs84ToWorldPixel(group.center, zoom, tileSize)
         var nearest: MutableCluster? = null
         var shortest = clusterRadiusPx
-        for (candidate in merged) {
-            if (kotlin.math.abs(candidate.pixelCenter.y - pixel.y) >= shortest) continue
+        val cell = grid.forEachNear(pixel) { candidate ->
+            if (kotlin.math.abs(candidate.pixelCenter.y - pixel.y) > shortest) return@forEachNear
             val distance = wrappedWorldDistance(candidate.pixelCenter, pixel, worldSize)
-            if (distance < shortest) {
+            if (distance < shortest || (distance == shortest && candidate.order < (nearest?.order ?: -1))) {
                 nearest = candidate
                 shortest = distance
             }
         }
-        if (nearest != null) {
-            nearest.add(group, pixel)
+        val match = nearest
+        if (match == null) {
+            val cluster = MutableCluster(merged.size, group, pixel)
+            merged.add(cluster)
+            grid.insert(cluster, cell)
         } else {
-            merged.add(MutableCluster(group, pixel))
+            val previous = match.pixelCenter
+            match.add(group, pixel)
+            grid.move(match, previous)
         }
     }
 
     return merged.map { cluster ->
-        val center = averageWgs84(cluster.items.map { it.center })
-        val id = if (cluster.items.size == 1) {
-            cluster.items.single().key
+        val items = cluster.members
+        if (items == null) {
+            val group = cluster.first
+            MapGroupCluster(group.key, listOf(group), group.center)
         } else {
-            "cluster-" + cluster.items.joinToString("_") { it.key }
+            val mean = SphericalMean(cluster.first.center)
+            for (i in 1 until items.size) mean.add(items[i].center)
+            val id = "cluster-" + items.joinToString("_") { it.key }
+            MapGroupCluster(id, items, mean.center())
         }
-        MapGroupCluster(id = id, groups = cluster.items.toList(), center = center)
     }
 }
 
@@ -344,13 +356,6 @@ private fun wrappedWorldDistance(a: WorldPixel, b: WorldPixel, worldSize: Double
     val dx = min(rawDx, worldSize - rawDx)
     val dy = a.y - b.y
     return hypot(dx, dy)
-}
-
-private fun averageWgs84(points: List<Wgs84>): Wgs84 {
-    if (points.size == 1) return points.single()
-    val mean = SphericalMean(points.first())
-    for (i in 1 until points.size) mean.add(points[i])
-    return mean.center()
 }
 
 /** Maintain the vector sum as photos arrive instead of projecting the entire stop again. */

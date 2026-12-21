@@ -1,6 +1,7 @@
 package com.lingyuwings.memotrace.ui
 
 import com.lingyuwings.memotrace.photo.TripPhoto
+import com.lingyuwings.memotrace.photo.inCaptureOrder
 import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -21,20 +22,42 @@ private val storedDateFormat = DateTimeFormatter.ofPattern("uuuu-MM-dd", Locale.
  */
 internal fun groupPhotosByDay(photos: List<TripPhoto>): List<PhotoDayGroup> {
     if (photos.isEmpty()) return emptyList()
-    val dated = photos.map { photo ->
-        val date = if (photo.capturedAtMillis != null) parsePhotoDate(photo.capturedAtText) else null
-        photo to date
+    val dates = PhotoDateReader()
+    val days = linkedMapOf<LocalDate, MutableList<TripPhoto>>()
+    val untimed = mutableListOf<TripPhoto>()
+    val malformed = mutableListOf<TripPhoto>()
+    for (photo in photos.inCaptureOrder()) {
+        if (photo.capturedAtMillis == null) {
+            untimed += photo
+            continue
+        }
+        val date = dates.read(photo.capturedAtText)
+        if (date == null) malformed += photo else days.getOrPut(date) { mutableListOf() } += photo
     }
-    val ordered = dated.sortedWith(
-        compareBy<Pair<TripPhoto, LocalDate?>>(
-            { it.second == null },
-            { it.first.capturedAtMillis },
-            { it.first.id },
-        ),
-    )
-    return ordered
-        .groupBy({ it.second }, { it.first })
-        .map { (date, dayPhotos) -> PhotoDayGroup(date = date, photos = dayPhotos) }
+    return buildList {
+        days.forEach { (date, items) -> add(PhotoDayGroup(date, items)) }
+        // In the unknown section null instants precede malformed local dates.
+        if (untimed.isNotEmpty() || malformed.isNotEmpty()) {
+            untimed.addAll(malformed)
+            add(PhotoDayGroup(null, untimed))
+        }
+    }
+}
+
+/** A per-pass cache for adjacent photos sharing the same local day, even across UTC offsets. */
+internal class PhotoDateReader {
+    private var previous = ""
+    private var day: LocalDate? = null
+
+    fun read(capturedAtText: String?): LocalDate? {
+        val stamp = capturedAtText?.trim() ?: return null
+        if (stamp.length < 10) return null
+        if (!stamp.regionMatches(0, previous, 0, 10)) {
+            day = parsePhotoDate(stamp)
+            previous = stamp
+        }
+        return day
+    }
 }
 
 internal fun parsePhotoDate(capturedAtText: String?): LocalDate? {

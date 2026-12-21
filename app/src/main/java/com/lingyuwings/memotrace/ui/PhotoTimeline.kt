@@ -3,6 +3,7 @@ package com.lingyuwings.memotrace.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -25,7 +26,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -69,6 +73,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -96,14 +102,15 @@ internal fun PhotoTimeline(
     onShowMessage: (String) -> Unit = {},
     showFilterBar: Boolean = true,
     selectionResetNonce: Int = 0,
+    gridState: LazyGridState = rememberLazyGridState(),
+    onManagingChange: (Boolean) -> Unit = {},
 ) {
     if (photos.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.trip_timeline_empty), style = MaterialTheme.typography.titleLarge)
-                Text(stringResource(R.string.photo_empty_description), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        JournalEmptyState(
+            icon = R.drawable.ic_photo,
+            title = R.string.trip_timeline_empty,
+            description = stringResource(R.string.photo_empty_description),
+        )
         return
     }
 
@@ -124,13 +131,34 @@ internal fun PhotoTimeline(
         }
     }
 
-    val filter = if (showFilterBar) {
-        PhotoFilter.entries.firstOrNull { it.name == filterName } ?: PhotoFilter.All
-    } else {
-        PhotoFilter.All
+    DisposableEffect(managing) {
+        onManagingChange(managing)
+        onDispose { if (managing) onManagingChange(false) }
     }
-    val locatedCount = remember(photos) { photos.count { it.latitude != null && it.longitude != null } }
+    BackHandler(enabled = managing) {
+        if (!busy) {
+            managing = false
+            selectedIds = emptyList()
+        }
+    }
+
+    val locatedCount = remember(photos, showFilterBar) {
+        if (showFilterBar) photos.count { it.latitude != null && it.longitude != null } else photos.size
+    }
     val unlocatedCount = photos.size - locatedCount
+    val requestedFilter = PhotoFilter.entries.firstOrNull { it.name == filterName } ?: PhotoFilter.All
+    val filter = when {
+        !showFilterBar -> PhotoFilter.All
+        requestedFilter == PhotoFilter.Unlocated && unlocatedCount == 0 -> PhotoFilter.All
+        else -> requestedFilter
+    }
+    val filterScroll = rememberScrollState()
+    LaunchedEffect(filter, requestedFilter) {
+        if (requestedFilter != filter) {
+            filterName = filter.name
+            filterScroll.scrollTo(0)
+        }
+    }
     val visiblePhotos = remember(photos, filter) {
         when (filter) {
             PhotoFilter.All -> photos
@@ -140,18 +168,25 @@ internal fun PhotoTimeline(
     }
     val dates = rememberJournalDates()
     val groups = remember(visiblePhotos) { groupPhotosByDay(visiblePhotos) }
-    val orderedVisiblePhotos = remember(groups) { groups.flatMap { it.photos } }
-    val visibleIdSet = remember(orderedVisiblePhotos) { orderedVisiblePhotos.mapTo(HashSet()) { it.id } }
-    val activeSelection = remember(selectedIds, visibleIdSet) { selectedIds.filter { it in visibleIdSet } }
-    val selectedSet = remember(activeSelection) { activeSelection.toHashSet() }
+    val orderedVisiblePhotos by remember(groups) {
+        lazy(LazyThreadSafetyMode.NONE) { groups.flatMap { it.photos } }
+    }
+    val selectionIndex = remember(managing, visiblePhotos) {
+        if (managing) visiblePhotos.associateBy { it.id } else emptyMap()
+    }
+    val activeSelection = remember(selectedIds, selectionIndex) { selectedIds.filter { it in selectionIndex } }
+    val selectedSet = remember(activeSelection) { activeSelection.toSet() }
     val canManage = onBatchEditLocation != null || onDeletePhotos != null || onClearLocations != null
 
     Column(Modifier.fillMaxSize()) {
         if (managing && canManage) {
-            val allSelected = orderedVisiblePhotos.isNotEmpty() && activeSelection.size == orderedVisiblePhotos.size
-            val selectedLocatedIds = orderedVisiblePhotos.filter {
-                it.id in selectedSet && it.latitude != null && it.longitude != null
-            }.map { it.id }
+            val allSelected = visiblePhotos.isNotEmpty() && activeSelection.size == visiblePhotos.size
+            val selectedLocatedIds = remember(activeSelection, selectionIndex) {
+                activeSelection.filter { id ->
+                    val photo = selectionIndex.getValue(id)
+                    photo.latitude != null && photo.longitude != null
+                }
+            }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = 2.dp,
@@ -181,7 +216,7 @@ internal fun PhotoTimeline(
                         )
                     }
                     TextButton(
-                        enabled = !busy && orderedVisiblePhotos.isNotEmpty(),
+                        enabled = !busy && visiblePhotos.isNotEmpty(),
                         onClick = {
                             selectedIds = if (allSelected) emptyList() else orderedVisiblePhotos.map { it.id }
                         },
@@ -238,7 +273,7 @@ internal fun PhotoTimeline(
             ) {
                 if (showFilterBar) {
                     Row(
-                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.weight(1f).horizontalScroll(filterScroll),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         FilterChip(
@@ -275,26 +310,26 @@ internal fun PhotoTimeline(
             }
         }
 
-        if (orderedVisiblePhotos.isEmpty()) {
+        if (visiblePhotos.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(R.string.photo_filter_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 88.dp),
+                state = gridState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 88.dp),
+                contentPadding = PaddingValues(bottom = if (managing) 16.dp else journalBottomPadding()),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 groups.forEachIndexed { index, group ->
-                    val groupIds = group.photos.map { it.id }
-                    val groupAllSelected = groupIds.isNotEmpty() && groupIds.all { it in selectedSet }
                     item(
                         key = "day-${group.date?.toString() ?: "unknown"}",
                         span = { GridItemSpan(maxLineSpan) },
                         contentType = "day_header",
                     ) {
+                        val groupAllSelected = managing && selectedSet.isNotEmpty() && group.photos.all { it.id in selectedSet }
                         DaySectionHeader(
                             title = group.date?.let { dates.heading(it) } ?: stringResource(R.string.photo_date_unknown),
                             count = group.photos.size,
@@ -302,6 +337,7 @@ internal fun PhotoTimeline(
                             managing = managing,
                             allSelected = groupAllSelected,
                             onToggleDaySelection = {
+                                val groupIds = group.photos.map { it.id }
                                 selectedIds = if (groupAllSelected) {
                                     activeSelection - groupIds.toSet()
                                 } else {
@@ -486,6 +522,7 @@ private fun DaySectionHeader(
                     Modifier
                         .heightIn(min = 48.dp)
                         .clickable(role = Role.Checkbox, onClick = onToggleDaySelection)
+                        .semantics { toggleableState = ToggleableState(allSelected) }
                 } else {
                     Modifier
                 },
@@ -557,7 +594,10 @@ private fun GooglePhotosTile(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .semantics { contentDescription = description },
+            .semantics {
+                contentDescription = description
+                if (managing) toggleableState = ToggleableState(selected)
+            },
     ) {
         PhotoThumbnail(
             photo = photo,

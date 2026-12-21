@@ -4,7 +4,7 @@
     <string name="notes_edit">编辑笔记</string>
     <string name="notes_read">旅行笔记</string>
     <string name="notes_empty">还没有笔记</string>
-    <string name="notes_empty_hint">点「写笔记」记下旅途见闻。没有照片也可以写。</string>
+    <string name="notes_empty_hint">点铅笔图标，记下旅途见闻。没有照片也可以写。</string>
     <string name="notes_body">笔记正文</string>
     <string name="notes_delete">删除笔记</string>
     <string name="notes_delete_title">删除这篇笔记？</string>

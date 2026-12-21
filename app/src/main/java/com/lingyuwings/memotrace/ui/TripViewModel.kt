@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -34,13 +36,14 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
     private val journalBackup = JournalBackup(application, database)
     internal val backup = BackupController(journalBackup, viewModelScope, importer)
 
-    val photoCounts = database.photoDao().observePhotoCounts()
-        .map { counts -> counts.associate { it.tripId to it.count } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
-
-    val tripSummaries: StateFlow<Map<Long, TripCardSummary>> = database.photoDao().observeTripPreviews()
-        .map(::buildTripCardSummaries)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    // Stop reading album-wide previews as soon as the list leaves the screen. A note edit
+    // only updates the small aggregate, independent of the photo projection.
+    val tripSummaries = combine(
+        database.photoDao().observeTripPreviews().map(::buildTripCardSummaries),
+        database.tripNoteDao().observeSummaries(),
+        ::mergeTripSummaries,
+    ).flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyMap())
 
     private val mutableImports = MutableStateFlow<Map<Long, PhotoImportState>>(emptyMap())
     private val importJobs = mutableMapOf<Long, Job>()

@@ -4,7 +4,7 @@
     <string name="notes_edit">Edit note</string>
     <string name="notes_read">Trip note</string>
     <string name="notes_empty">No notes yet</string>
-    <string name="notes_empty_hint">Tap “New note” to write about your trip. You can start without photos.</string>
+    <string name="notes_empty_hint">Tap the pencil to start a note. You can write without photos.</string>
     <string name="notes_body">Note</string>
     <string name="notes_delete">Delete note</string>
     <string name="notes_delete_title">Delete this note?</string>

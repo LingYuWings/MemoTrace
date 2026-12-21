@@ -83,6 +83,25 @@ class TripNotesTest {
         assertEquals("简介", db.tripDao().findById(trip)!!.note)
     }
 
+    @Test fun cardCountsNotesWithoutLoadingBodiesAndFallsBackToJournalDates() = runBlocking {
+        val trip = db.tripDao().insert(Trip("笔记"))
+        val other = db.tripDao().insert(Trip("相册"))
+        val first = dao.insert(TripNote(trip, day.toString(), "文".repeat(MAX_NOTE_LENGTH)))
+        dao.insert(TripNote(trip, day.plusDays(4).toString(), "另一篇"))
+        dao.insert(TripNote(other, day.plusDays(5).toString(), "笔记"))
+        val photos = TripCardSummary(2, listOf("cover"), day, day.plusDays(1))
+        suspend fun cards() = mergeTripSummaries(mapOf(other to photos), dao.observeSummaries().first())
+
+        assertEquals(TripCardSummary(0, emptyList(), day, day.plusDays(4), 2), cards()[trip])
+        assertEquals(photos.copy(noteCount = 1), cards()[other])
+        dao.edit(trip, first, day.plusDays(6).toString(), "新日期")
+        assertEquals(day.plusDays(6), cards()[trip]?.lastDate)
+        dao.delete(trip, first)
+        assertEquals(1, cards()[trip]?.noteCount)
+        db.tripDao().deleteById(trip)
+        assertNull(cards()[trip])
+    }
+
     @Test fun editingProtectsDraftHandlesWriteFailureAndRequiresConfirmation() = runBlocking {
         val id = db.tripDao().insert(Trip("独立笔记"))
         val editor = NoteEditor(id, dao, this)

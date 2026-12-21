@@ -1,7 +1,7 @@
 package com.lingyuwings.memotrace.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,7 +24,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -37,9 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
@@ -65,6 +72,8 @@ internal fun PlaceGroupsScreen(
     onBatchEditLocation: ((List<Long>) -> Unit)? = null,
     onShowMessage: (String) -> Unit = {},
     selectionResetNonce: Int = 0,
+    listState: LazyListState = rememberLazyListState(),
+    onManagingChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val dates = rememberJournalDates()
@@ -72,31 +81,28 @@ internal fun PlaceGroupsScreen(
     var clearingGroupKey by rememberSaveable { mutableStateOf<String?>(null) }
     var clearing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val selectedGroup = groups.firstOrNull { it.key == selectedGroupKey }
+    val selectedGroup = selectedGroupKey?.let { key -> groups.firstOrNull { it.key == key } }
 
     if (groups.isEmpty()) {
-        Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(stringResource(R.string.place_groups_empty_title), style = MaterialTheme.typography.titleLarge)
-                Text(
-                    stringResource(R.string.place_groups_empty_description),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-                if (unlocatedCount > 0) {
-                    TextButton(onClick = onOpenTimeline) {
-                        Text(stringResource(R.string.amap_open_timeline))
-                    }
-                }
+        JournalEmptyState(
+            icon = R.drawable.ic_location,
+            title = R.string.place_groups_empty_title,
+            description = if (unlocatedCount > 0) {
+                pluralStringResource(R.plurals.place_groups_unlocated_hint, unlocatedCount, unlocatedCount)
+            } else {
+                stringResource(R.string.place_groups_empty_description)
+            },
+            modifier = modifier,
+        ) {
+            if (unlocatedCount > 0) {
+                FilledTonalButton(onClick = onOpenTimeline) { Text(stringResource(R.string.amap_open_timeline)) }
             }
         }
         return
     }
 
     if (selectedGroup != null) {
+        BackHandler { onSelectGroup(null) }
         PlaceGroupDetailView(
             group = selectedGroup,
             journal = journal,
@@ -110,12 +116,14 @@ internal fun PlaceGroupsScreen(
             onDeletePhotos = onDeletePhotos,
             onShowMessage = onShowMessage,
             selectionResetNonce = selectionResetNonce,
+            onManagingChange = onManagingChange,
             modifier = modifier,
         )
     } else {
         LazyColumn(
-            modifier = modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
+            state = listState,
+            modifier = modifier.fillMaxSize().wrapContentWidth().widthIn(max = 640.dp).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = journalBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(groups, key = { it.key }) { group ->
@@ -152,7 +160,7 @@ internal fun PlaceGroupsScreen(
         }
     }
 
-    val renamingGroup = groups.firstOrNull { it.key == renamingKey }
+    val renamingGroup = renamingKey?.let { key -> groups.firstOrNull { it.key == key } }
     if (renamingGroup != null) {
         EditPlaceGroupDialog(
             group = renamingGroup,
@@ -161,7 +169,7 @@ internal fun PlaceGroupsScreen(
         )
     }
 
-    val clearingGroup = groups.firstOrNull { it.key == clearingGroupKey }
+    val clearingGroup = clearingGroupKey?.let { key -> groups.firstOrNull { it.key == key } }
     if (clearingGroup != null) {
         val displayName = clearingGroup.customName ?: stringResource(R.string.place_group_default_name, clearingGroup.index)
         AlertDialog(
@@ -210,54 +218,66 @@ private fun PlaceGroupCard(
     onRename: () -> Unit,
 ) {
     val displayName = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
-    val firstDate = group.photos.firstNotNullOfOrNull { parsePhotoDate(it.capturedAtText) }
+    val firstDate = remember(group.photos) {
+        group.photos.firstNotNullOfOrNull { parsePhotoDate(it.capturedAtText) }
+    }
     Card(
         onClick = onOpen,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            PhotoThumbnail(
-                photo = group.coverPhoto,
-                modifier = Modifier.size(72.dp),
-                shape = MaterialTheme.shapes.medium,
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                PhotoThumbnail(
+                    photo = group.coverPhoto,
+                    modifier = Modifier.size(56.dp),
+                    shape = MaterialTheme.shapes.medium,
                 )
-                Text(
-                    text = listOfNotNull(
-                        pluralStringResource(R.plurals.place_group_photo_count, group.photos.size, group.photos.size),
-                        firstDate?.let(dates::date),
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                group.note?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = displayName,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = pluralStringResource(R.plurals.place_group_photo_count, group.photos.size, group.photos.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onRename) {
+                    Icon(
+                        painterResource(R.drawable.ic_edit),
+                        contentDescription = stringResource(R.string.place_group_edit_named, displayName),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            group.note?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (firstDate != null) {
+                    Text(dates.date(firstDate), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                 }
                 Text(
                     text = stringResource(R.string.photo_coordinates, group.center.latitude, group.center.longitude),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
-            }
-            TextButton(onClick = onRename) {
-                Text(stringResource(R.string.place_group_rename))
             }
         }
     }
@@ -277,6 +297,7 @@ private fun PlaceGroupDetailView(
     onDeletePhotos: suspend (List<Long>) -> Unit,
     onShowMessage: (String) -> Unit,
     selectionResetNonce: Int,
+    onManagingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val displayName = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
@@ -352,6 +373,7 @@ private fun PlaceGroupDetailView(
                 onShowMessage = onShowMessage,
                 showFilterBar = false,
                 selectionResetNonce = selectionResetNonce,
+                onManagingChange = onManagingChange,
             )
         }
     }

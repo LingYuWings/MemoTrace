@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -18,6 +20,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -32,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,7 +60,10 @@ import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.trip.PlaceGroupLabel
 import com.lingyuwings.memotrace.trip.Trip
 import com.lingyuwings.memotrace.ui.theme.standardFastEffects
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,18 +89,23 @@ internal fun TripDetailScreen(
     onBack: () -> Unit,
 ) {
     val trip = trips?.firstOrNull { it.id == tripId }
-    val journal = PhotoJournalActions(trip?.coverPhotoId, onSavePhotoJournal)
+    val journal = remember(trip?.coverPhotoId, onSavePhotoJournal) {
+        PhotoJournalActions(trip?.coverPhotoId, onSavePhotoJournal)
+    }
     val context = LocalContext.current
     var page by rememberSaveable(tripId) { mutableStateOf(TripPage.Timeline) }
+    val timelineState = rememberLazyGridState()
+    val placeListState = rememberLazyListState()
     val noteListState = rememberLazyListState()
     var editingLocationPhotoIds by rememberSaveable(tripId) { mutableStateOf(emptyList<Long>()) }
     var selectionResetNonce by remember(tripId) { mutableIntStateOf(0) }
     var selectedGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
     var mapFocusGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
-    val placeGroups = remember(photos, groupLabels) { buildPhotoPlaceGroups(photos, groupLabels) }
-    val unlocatedCount = remember(photos, placeGroups) {
-        photos.size - placeGroups.sumOf { it.photos.size }
-    }
+    var managingPhotos by remember(tripId, page, selectedGroupKey) { mutableStateOf(false) }
+    val places = rememberPlaces(
+        photos, groupLabels,
+        needed = page == TripPage.Groups || page == TripPage.Map || editingLocationPhotoIds.isNotEmpty(),
+    )
     val mapApiKey = userApiKeys.forProvider(mapProvider)
     val importing = importState is PhotoImportState.Running
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -120,6 +132,15 @@ internal fun TripDetailScreen(
         }
     }
 
+    val compactActions = useCompactJournalActions()
+    val writeNote = page == TripPage.Notes
+    val showPrimaryAction = trip != null && (writeNote || (page != TripPage.Map && !importing && !managingPhotos))
+    val primaryLabel = if (writeNote) R.string.notes_new else R.string.photo_add
+    val primaryIcon = if (writeNote) R.drawable.ic_edit else R.drawable.ic_home_add_photo
+    val onPrimaryAction: () -> Unit = {
+        if (writeNote) notes.editor.create() else onAddPhotos()
+    }
+
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
@@ -140,7 +161,12 @@ internal fun TripDetailScreen(
                     }
                 },
                 actions = {
-                    if (trip != null && page != TripPage.Notes) {
+                    if (compactActions && showPrimaryAction) {
+                        IconButton(onClick = onPrimaryAction) {
+                            Icon(painterResource(primaryIcon), stringResource(primaryLabel))
+                        }
+                    }
+                    if (trip != null && page != TripPage.Notes && !managingPhotos) {
                         Box {
                             IconButton(onClick = { menuExpanded = true }) {
                                 Icon(
@@ -183,17 +209,11 @@ internal fun TripDetailScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            if (trip != null && page == TripPage.Notes) {
+            if (!compactActions && showPrimaryAction) {
                 ExtendedFloatingActionButton(
-                    text = { Text(stringResource(R.string.notes_new)) },
-                    icon = { Icon(painterResource(R.drawable.ic_edit), contentDescription = null) },
-                    onClick = { notes.editor.create() },
-                )
-            } else if (trip != null && page != TripPage.Map && !importing) {
-                ExtendedFloatingActionButton(
-                    text = { Text(stringResource(R.string.photo_add)) },
-                    icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
-                    onClick = onAddPhotos,
+                    text = { Text(stringResource(primaryLabel)) },
+                    icon = { Icon(painterResource(primaryIcon), contentDescription = null) },
+                    onClick = onPrimaryAction,
                 )
             }
         },
@@ -214,13 +234,22 @@ internal fun TripDetailScreen(
                                     }
                                     page = tab
                                 },
-                                text = { Text(stringResource(tab.title)) },
-                            )
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    stringResource(tab.title),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        if (maxWidth < 356.dp * LocalDensity.current.fontScale) {
-                            PrimaryScrollableTabRow(selectedTabIndex = page.ordinal, edgePadding = 0.dp, tabs = tabs)
+                        if (maxWidth < 304.dp * LocalDensity.current.fontScale) {
+                            PrimaryScrollableTabRow(
+                                selectedTabIndex = page.ordinal, edgePadding = 0.dp, minTabWidth = 72.dp, tabs = tabs,
+                            )
                         } else {
                             PrimaryTabRow(selectedTabIndex = page.ordinal, tabs = tabs)
                         }
@@ -239,6 +268,8 @@ internal fun TripDetailScreen(
                                 TripNotesList(entries, noteListState, notes.editor::open)
                             }
                             TripPage.Timeline -> PhotoTimeline(
+                                gridState = timelineState,
+                                onManagingChange = { managingPhotos = it },
                                 journal = journal,
                                 photos = photos,
                                 onEditLocation = { editingLocationPhotoIds = listOf(it.id) },
@@ -248,9 +279,13 @@ internal fun TripDetailScreen(
                                 onShowMessage = ::showMessage,
                                 selectionResetNonce = selectionResetNonce,
                             )
-                            TripPage.Groups -> PlaceGroupsScreen(
-                                groups = placeGroups,
-                                unlocatedCount = unlocatedCount,
+                            TripPage.Groups -> if (places == null) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                            } else PlaceGroupsScreen(
+                                groups = places.groups,
+                                unlocatedCount = places.unlocatedCount,
+                                listState = placeListState,
+                                onManagingChange = { managingPhotos = it },
                                 selectedGroupKey = selectedGroupKey,
                                 onSelectGroup = { selectedGroupKey = it },
                                 onEditGroup = onEditGroup,
@@ -268,9 +303,11 @@ internal fun TripDetailScreen(
                                 selectionResetNonce = selectionResetNonce,
                                 modifier = Modifier.fillMaxSize(),
                             )
-                            TripPage.Map -> TrailMapScreen(
-                                photos = photos,
-                                groups = placeGroups,
+                            TripPage.Map -> if (places == null) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                            } else TrailMapScreen(
+                                photos = places.photos,
+                                groups = places.groups,
                                 onlineMapEnabled = onlineMapEnabled,
                                 apiKey = mapApiKey,
                                 onOpenSettings = onOpenSettings,
@@ -301,11 +338,11 @@ internal fun TripDetailScreen(
             photos.filter { it.id in idSet }
         }
     }
-    if (editingTargets.isNotEmpty()) {
+    if (editingTargets.isNotEmpty() && places != null) {
         PhotoLocationPickerDialog(
             targets = editingTargets,
             allPhotos = photos,
-            groups = placeGroups,
+            groups = places.groups,
             onlineMapEnabled = onlineMapEnabled,
             mapProvider = mapProvider,
             apiKey = mapApiKey,
@@ -332,6 +369,32 @@ internal fun TripDetailScreen(
             },
         )
     }
+}
+
+internal class TripPlaces(
+    val photos: List<TripPhoto>,
+    val labels: List<PlaceGroupLabel>,
+    val groups: List<PhotoPlaceGroup>,
+) {
+    val unlocatedCount = photos.size - groups.sumOf { it.photos.size }
+}
+
+/** Keep an internally consistent map on screen while an import refreshes its photos and groups. */
+@Composable
+internal fun rememberPlaces(
+    photos: List<TripPhoto>,
+    labels: List<PlaceGroupLabel>,
+    needed: Boolean,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+): TripPlaces? {
+    val places by produceState<TripPlaces?>(null, photos, labels, needed) {
+        val current = value
+        if (current?.photos == photos && current.labels == labels) return@produceState
+        value = if (!needed) null else withContext(dispatcher) {
+            TripPlaces(photos, labels, buildPhotoPlaceGroups(photos, labels))
+        }
+    }
+    return places
 }
 
 private enum class TripPage(val title: Int) {

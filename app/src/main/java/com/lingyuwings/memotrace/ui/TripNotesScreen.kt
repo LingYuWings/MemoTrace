@@ -8,7 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DisplayMode
@@ -37,7 +39,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -46,7 +47,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
@@ -62,29 +62,19 @@ internal fun TripNotesList(notes: List<TripNote>?, state: LazyListState, onOpen:
         return
     }
     if (notes.isEmpty()) {
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, top = 32.dp, bottom = 104.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        ) {
-            Icon(
-                painterResource(R.drawable.ic_edit), contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp),
-            )
-            Text(stringResource(R.string.notes_empty), style = MaterialTheme.typography.titleLarge)
-            Text(
-                stringResource(R.string.notes_empty_hint), textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        JournalEmptyState(
+            icon = R.drawable.ic_edit,
+            title = R.string.notes_empty,
+            description = stringResource(R.string.notes_empty_hint),
+        )
         return
     }
     val days = remember(notes) { notes.groupBy { it.day } }
     LazyColumn(
+        modifier = Modifier.fillMaxSize().wrapContentWidth().widthIn(max = 640.dp).fillMaxWidth(),
         state = state,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = journalBottomPadding()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         for ((day, entries) in days) {
             item(key = day, contentType = "date") {
@@ -96,7 +86,12 @@ internal fun TripNotesList(notes: List<TripNote>?, state: LazyListState, onOpen:
                 )
             }
             items(entries, key = { it.id }, contentType = { "note" }) { note ->
-                Card(onClick = { onOpen(note) }, modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    onClick = { onOpen(note) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                ) {
                     Text(
                         remember(note.body) { note.body.trim().take(512) },
                         modifier = Modifier.padding(16.dp),

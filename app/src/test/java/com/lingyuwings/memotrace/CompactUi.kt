@@ -64,6 +64,7 @@ internal fun descendants(node: SemanticsNode): List<SemanticsNode> =
 internal fun renderCompactUi(
     mode: ThemeMode,
     content: @Composable () -> Unit,
+    fontScale: Float = 2f,
     verify: CompactUiClock.(ComponentActivity, List<SemanticsNode>) -> Unit,
 ) {
     val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -77,7 +78,7 @@ internal fun renderCompactUi(
         view.apply {
             setParentCompositionContext(recomposer)
             setContent {
-                CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
                     MemoTraceTheme(mode) {
                         Surface(Modifier.width(320.dp).height(480.dp)) { content() }
                     }

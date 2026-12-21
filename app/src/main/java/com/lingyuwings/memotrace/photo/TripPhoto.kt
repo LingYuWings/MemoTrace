@@ -64,7 +64,26 @@ data class TripPhoto(
         get() = captureOffset != null || captureTimeSource == CaptureTimeSource.MEDIA.name
 }
 
-data class TripPhotoCount(val tripId: Long, val count: Int)
+private val captureOrder = Comparator<TripPhoto> { a, b ->
+    val first = a.capturedAtMillis
+    val second = b.capturedAtMillis
+    when {
+        first == second -> a.id.compareTo(b.id)
+        first == null -> 1
+        second == null -> -1
+        else -> first.compareTo(second)
+    }
+}
+
+/** Room already orders by instant and id. Reuse that list when filters preserve its order. */
+internal fun List<TripPhoto>.inCaptureOrder(): List<TripPhoto> {
+    var previous: TripPhoto? = null
+    for (photo in this) {
+        if (previous != null && captureOrder.compare(previous, photo) > 0) return sortedWith(captureOrder)
+        previous = photo
+    }
+    return this
+}
 
 data class TripPhotoPreview(
     val tripId: Long,
@@ -106,9 +125,6 @@ abstract class TripPhotoDao {
         """,
     )
     abstract fun observeCover(tripId: Long): Flow<TripPhoto?>
-
-    @Query("SELECT tripId, COUNT(*) AS count FROM trip_photos GROUP BY tripId")
-    abstract fun observePhotoCounts(): Flow<List<TripPhotoCount>>
 
     @Query("SELECT COUNT(*) FROM trip_photos WHERE tripId = :tripId")
     abstract suspend fun count(tripId: Long): Int

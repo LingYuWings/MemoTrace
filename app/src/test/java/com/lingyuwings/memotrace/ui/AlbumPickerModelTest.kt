@@ -46,7 +46,7 @@ class AlbumPickerModelTest {
             image(4L, d2, hour = 18),
             image(5L, d1, hour = 15),
         )
-        val groups = groupLibraryImagesByDayNewestFirst(input, zone)
+        val groups = LibraryCatalog(input) { it.toString() }.gridFor(ALL_ALBUMS_KEY, zone).days
         assertEquals(3, groups.size)
         assertEquals(d2, groups[0].date)
         assertEquals(listOf(4L, 3L), groups[0].images.map { it.id })
@@ -71,7 +71,8 @@ class AlbumPickerModelTest {
             R.string.album_camera to "相机",
             R.string.album_wechat to "微信",
         )
-        val albums = buildLibraryAlbums(list, labels::getValue)
+        val catalog = LibraryCatalog(list, labels::getValue)
+        val albums = catalog.albums
         assertEquals(4, albums.size)
         assertEquals(ALL_ALBUMS_KEY, albums[0].key)
         assertEquals("全部照片", albums[0].displayName)
@@ -86,8 +87,28 @@ class AlbumPickerModelTest {
         assertEquals("jp", albums[3].key)
         assertEquals("日本旅行", albums[3].displayName)
 
-        assertEquals(3, filterLibraryImagesByAlbum(list, "wx").size)
-        assertEquals(5, filterLibraryImagesByAlbum(list, ALL_ALBUMS_KEY).size)
+        assertEquals(3, catalog.gridFor("wx", zone).orderedIds.size)
+        assertEquals(5, catalog.gridFor(ALL_ALBUMS_KEY, zone).orderedIds.size)
+    }
+
+    @Test
+    fun folderOrderAndDragIndicesStayStableWithTiesAndUndatedPhotos() {
+        val day = LocalDate.of(2026, 12, 6)
+        val images = listOf(
+            image(1, null, bucketId = null),
+            image(2, day, bucketId = null),
+            image(3, day, bucketId = "cam"),
+            image(4, day, bucketId = null),
+            image(5, null, bucketId = null),
+        )
+        val catalog = LibraryCatalog(images) { it.toString() }
+        val grid = catalog.gridFor(UNKNOWN_ALBUM_KEY, zone)
+        val ordered = grid.orderedIds
+        assertEquals(listOf(4L, 3L, 2L, 5L, 1L), catalog.byId.keys.toList())
+        assertEquals(2, grid.indexById[5L])
+        assertTrue(catalog.gridFor("absent", zone).days.isEmpty())
+        assertEquals(listOf(4L, 2L, 5L, 1L), ordered)
+        assertEquals(listOf(3L, 1L, 5L, 2L), applyDragSelectionRange(ordered, listOf(3), 3, 1, true).selectedIds)
     }
 
     @Test

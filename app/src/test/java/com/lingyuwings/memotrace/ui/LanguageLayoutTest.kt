@@ -1,6 +1,7 @@
 package com.lingyuwings.memotrace.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -86,6 +87,27 @@ class LanguageLayoutTest {
                 assertTrue("$area", area.width >= 48 && area.height >= 48 && area.left >= 0 && area.right <= 320)
                 assertTrue("$buttons", buttons.drop(i + 1).none { area.overlaps(it) })
             }
+        }
+    }
+
+    @Test fun assigningTheLastMissingLocationRestoresAllPhotos() {
+        val photo = TripPhoto(1, "sample", "sample", "sample.png", 1, "2026-10-18 09:42:15", null, null, null, null, id = 1)
+        val photos = mutableStateOf(listOf(photo))
+        renderCompactUi(ThemeMode.Light, {
+            PhotoTimeline(PhotoJournalActions(null) { _, _, _ -> }, photos.value, onEditLocation = {})
+        }, fontScale = 1f) { activity, initial ->
+            fun chip(label: Int) = descendants(initial.first()).single { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == activity.getString(label, 1) } == true
+            }
+            assertTrue(chip(R.string.photo_filter_unlocated).config[SemanticsActions.OnClick].action!!.invoke())
+            advanceUiTime(300)
+            assertTrue(chip(R.string.photo_filter_unlocated).config[SemanticsProperties.Selected])
+            photos.value = listOf(photo.copy(manualLatitude = 0.0, manualLongitude = 0.0))
+            advanceUiTime(300)
+            assertTrue(chip(R.string.photo_filter_all).config[SemanticsProperties.Selected])
+            photos.value = listOf(photo)
+            advanceUiTime(300)
+            assertTrue(chip(R.string.photo_filter_all).config[SemanticsProperties.Selected])
         }
     }
 
