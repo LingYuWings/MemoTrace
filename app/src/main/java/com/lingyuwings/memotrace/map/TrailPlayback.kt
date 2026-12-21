@@ -1,7 +1,5 @@
 package com.lingyuwings.memotrace.map
 
-import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToLong
@@ -13,7 +11,6 @@ private const val MIN_PAUSE_BETWEEN_LEGS_MS = 700L
 private const val MAX_PAUSE_BETWEEN_LEGS_MS = 1_100L
 private const val SCALED_MIN_PAUSE_MS = 420L
 private const val MAX_TOTAL_PLAYBACK_MS = 40_000L
-private const val EARTH_CIRCUMFERENCE_METERS = 40_075_016.686
 
 internal data class PlaybackLeg(
     val segment: PhotoSegment,
@@ -62,7 +59,6 @@ internal data class TrailPlaybackFrame(
     val completedLines: List<List<RoutePoint>>,
     val activeLine: List<RoutePoint>,
     val headPoint: RoutePoint?,
-    val legMidpoint: RoutePoint?,
     val legDistanceMeters: Double,
     val legProgress: Float,
     val elapsedMs: Long,
@@ -80,12 +76,6 @@ internal data class TrailPlaybackFrame(
     fun isSeekFrom(previousMs: Long): Boolean =
         reducedMotion || seeking || (previousMs >= 0 && (elapsedMs < previousMs || elapsedMs - previousMs > 120L))
 }
-
-internal data class PlaybackCameraState(
-    val latitude: Double,
-    val longitude: Double,
-    val zoom: Double,
-)
 
 /**
  * Smooth non-linear cubic ease-in-out curve: accelerates gracefully out of the start stop,
@@ -250,7 +240,6 @@ internal fun samplePlaybackFrame(
             completedLines = schedule.lines,
             activeLine = emptyList(),
             headPoint = last.leg.points.lastOrNull(),
-            legMidpoint = last.midpoint,
             legDistanceMeters = last.distanceMeters,
             legProgress = 1f,
             elapsedMs = totalMs,
@@ -278,7 +267,6 @@ internal fun samplePlaybackFrame(
         completedLines = completed,
         activeLine = activeLine,
         headPoint = activeLine.lastOrNull(),
-        legMidpoint = scheduled.midpoint,
         legDistanceMeters = scheduled.distanceMeters,
         legProgress = easedT,
         elapsedMs = clampedElapsed,
@@ -297,84 +285,3 @@ internal fun samplePlaybackFrame(
     legs: List<PlaybackLeg>,
     elapsedMs: Long,
 ): TrailPlaybackFrame? = samplePlaybackFrame(buildPlaybackSchedule(legs), elapsedMs)
-
-/**
- * Frame-rate-independent exponential smoothing factor so 60Hz, 90Hz, and 120Hz displays
- * exhibit identical camera motion without snapping.
- */
-internal fun exponentialDampFactor(lambdaPerSec: Double, dtSec: Double): Double {
-    if (dtSec <= 0.0 || lambdaPerSec <= 0.0) return 0.0
-    return (1.0 - exp(-lambdaPerSec * dtSec.coerceIn(0.0, 0.1))).coerceIn(0.0, 1.0)
-}
-
-/**
- * Computes a comfortable Web Mercator zoom level for the active leg so the route fits nicely
- * (~45% of viewport width) without erratic yo-yo zooming between short hops and long inter-city legs.
- */
-internal fun playbackTargetZoomForLeg(
-    legDistanceMeters: Double,
-    tripOverviewZoom: Double,
-    latitude: Double,
-    viewportWidthPx: Double,
-    tileSizePx: Double,
-): Double {
-    val overview = tripOverviewZoom.coerceIn(2.5, 16.0)
-    val maxPlaybackZoom = (overview + 3.2).coerceAtMost(15.2)
-    val minPlaybackZoom = overview.coerceAtMost(maxPlaybackZoom)
-    if (legDistanceMeters <= 1.0 || viewportWidthPx <= 1.0 || tileSizePx <= 1.0) {
-        return maxPlaybackZoom
-    }
-    val cosLat = cos(Math.toRadians(latitude.coerceIn(-85.0, 85.0))).coerceAtLeast(0.15)
-    val desiredWorldSpanMeters = legDistanceMeters / 0.45
-    val ratio = (EARTH_CIRCUMFERENCE_METERS * cosLat * (viewportWidthPx / tileSizePx)) / desiredWorldSpanMeters
-    val idealZoom = if (ratio > 0.0) ln(ratio) / ln(2.0) else overview
-    return idealZoom.coerceIn(minPlaybackZoom, maxPlaybackZoom)
-}
-
-/**
- * Advances the playback camera one time-step using frame-rate-independent exponential damping.
- * When transitioning to a longer leg (zooming out), prioritizes widening the view gently before
- * panning rapidly so the map glides smoothly instead of jumping across tiles.
- */
-internal fun stepPlaybackCamera(
-    current: PlaybackCameraState,
-    head: RoutePoint,
-    legMidpoint: RoutePoint?,
-    targetZoom: Double,
-    dtSec: Double,
-    viewportWidthPx: Double,
-    tileSizePx: Double,
-): PlaybackCameraState {
-    val mid = legMidpoint ?: head
-    val focusLat = head.latitude * 0.68 + mid.latitude * 0.32
-    val focusLon = interpolateLongitude(head.longitude, mid.longitude, 0.32)
-
-    val zoomingOut = targetZoom < current.zoom - 0.30
-    val lambdaZoom = if (zoomingOut) 3.0 else 1.8
-
-    val cosLat = cos(Math.toRadians(current.latitude.coerceIn(-85.0, 85.0))).coerceAtLeast(0.15)
-    val viewportSpanMeters = if (tileSizePx > 0.0) {
-        (EARTH_CIRCUMFERENCE_METERS * cosLat / 2.0.pow(current.zoom)) * (viewportWidthPx / tileSizePx)
-    } else {
-        10_000.0
-    }
-    val distToFocusMeters = distanceBetween(
-        Wgs84(current.latitude, current.longitude),
-        Wgs84(focusLat, focusLon),
-    )
-    val comfortRadiusMeters = (viewportSpanMeters * 0.18).coerceAtLeast(150.0)
-    val lambdaPos = when {
-        zoomingOut -> 1.9
-        distToFocusMeters < comfortRadiusMeters -> 1.5
-        else -> 2.8
-    }
-
-    val zoomAlpha = exponentialDampFactor(lambdaZoom, dtSec)
-    val posAlpha = exponentialDampFactor(lambdaPos, dtSec)
-
-    return PlaybackCameraState(
-        latitude = current.latitude + (focusLat - current.latitude) * posAlpha,
-        longitude = interpolateLongitude(current.longitude, focusLon, posAlpha),
-        zoom = current.zoom + (targetZoom - current.zoom) * zoomAlpha,
-    )
-}

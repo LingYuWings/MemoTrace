@@ -36,7 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -46,8 +45,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 import kotlin.math.floor
@@ -166,37 +163,10 @@ internal fun OsmLocationPickerView(
             @Suppress("UNUSED_EXPRESSION")
             tileVersion
 
-            val step = (64f * density).coerceAtLeast(48f)
-            val startX = (-(topLeftX % step)).toFloat()
-            val startY = (-(topLeftY % step)).toFloat()
-            var gx = startX
-            while (gx < size.width) {
-                drawLine(gridColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
-                gx += step
-            }
-            var gy = startY
-            while (gy < size.height) {
-                drawLine(gridColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
-                gy += step
-            }
-
-            if (onlineTilesEnabled) {
-                val dstSize = IntSize(drawnTilePx.roundToInt() + 1, drawnTilePx.roundToInt() + 1)
-                for (tx in minTileX..maxTileX) {
-                    val wrappedX = ((tx % tileCount) + tileCount) % tileCount
-                    val screenX = (tx * drawnTilePx - topLeftX).roundToInt()
-                    for (ty in minTileY..maxTileY) {
-                        val bitmap = osmTileMemoryCache.get(TileKey(activeSourceId, tileZoom, wrappedX, ty)) ?: continue
-                        val screenY = (ty * drawnTilePx - topLeftY).roundToInt()
-                        drawImage(
-                            image = bitmap.asImageBitmap(),
-                            dstOffset = IntOffset(screenX, screenY),
-                            dstSize = dstSize,
-                            colorFilter = tileFilter,
-                        )
-                    }
-                }
-            }
+            drawMapBackdrop(
+                topLeftX, topLeftY, tileZoom, tileScale, drawnTilePx, gridColor,
+                if (onlineTilesEnabled) activeSourceId else null, tileFilter,
+            )
         }
 
         // Subtle clickable reference badges for existing trip place groups.

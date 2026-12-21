@@ -282,7 +282,7 @@ internal fun TrailMapScreen(
                             apiKey = apiKey.trim(),
                             groups = trail.groups,
                             anchors = checkNotNull(amapAnchors),
-                            lines = playbackSchedule.lines,
+                            schedule = playbackSchedule,
                             onGroupClick = handleGroupClick,
                             onLoadState = { mapState = it },
                             playbackFrame = playbackFrame,
@@ -296,7 +296,7 @@ internal fun TrailMapScreen(
                 } else {
                     OsmTrailView(
                         groups = trail.groups,
-                        lines = playbackSchedule.lines,
+                        schedule = playbackSchedule,
                         onlineTilesEnabled = onlineMapEnabled && online && !requestAmap,
                         tileSource = mapProvider.effectiveFreeTileSource(),
                         googleTileSession = activeGoogleSession,

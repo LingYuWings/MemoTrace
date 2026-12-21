@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -103,10 +104,17 @@ internal fun PlaybackHudBar(
     LaunchedEffect(interaction) {
         interaction.interactions.collect { if (it is DragInteraction.Cancel) finishSeek() }
     }
+    // A station can lose its distance or gain a note. Reserve a title, two caption
+    // lines and room for font metrics so that changing text never resizes the map.
+    val titleStyle = MaterialTheme.typography.titleSmall
+    val captionStyle = MaterialTheme.typography.bodySmall
+    val summaryHeight = with(LocalDensity.current) {
+        titleStyle.lineHeight.toDp() + captionStyle.lineHeight.toDp() * 2 + 4.dp
+    }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = summaryHeight),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -126,7 +134,7 @@ internal fun PlaybackHudBar(
                     }
                     Text(
                         headline,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = titleStyle,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -151,7 +159,7 @@ internal fun PlaybackHudBar(
                             distance.takeUnless { frame.atStop || frame.finished },
                             note,
                         ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = captionStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

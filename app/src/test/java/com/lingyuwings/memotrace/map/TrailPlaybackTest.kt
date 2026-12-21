@@ -168,12 +168,8 @@ class TrailPlaybackTest {
         val start = PlaybackCameraState(35.0, 135.75, 13.0)
         val stepped = stepPlaybackCamera(
             current = start,
-            head = RoutePoint(34.70, 135.50),
-            legMidpoint = RoutePoint(34.85, 135.62),
-            targetZoom = 9.0,
+            target = PlaybackCameraState(34.70, 135.50, 9.0),
             dtSec = 1.0 / 60.0,
-            viewportWidthPx = 1080.0,
-            tileSizePx = 640.0,
         )
         // Camera moves gently toward target and widens zoom smoothly rather than snapping in one frame.
         assertTrue(stepped.zoom < start.zoom && stepped.zoom > 12.5)
