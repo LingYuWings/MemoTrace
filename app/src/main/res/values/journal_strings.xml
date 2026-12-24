@@ -1,6 +1,5 @@
 <resources>
     <string name="trip_note">旅行简介（可选）</string>
-    <string name="place_note">地点备注（可选）</string>
     <string name="place_stay">%1$s 至 %2$s · 停留 %3$s</string>
     <string name="stay_under_minute">不足 1 分钟</string>
     <string name="stay_minutes">%1$d 分钟</string>

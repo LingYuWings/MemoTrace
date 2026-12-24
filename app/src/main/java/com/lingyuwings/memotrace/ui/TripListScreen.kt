@@ -639,7 +639,7 @@ private fun EqualTripCard(
 }
 
 @Composable
-private fun TripCollageCover(
+internal fun TripCollageCover(
     thumbnails: List<String>,
     totalPhotoCount: Int,
     modifier: Modifier = Modifier,

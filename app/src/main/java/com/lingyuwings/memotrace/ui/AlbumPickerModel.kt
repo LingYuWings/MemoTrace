@@ -5,6 +5,7 @@ import com.lingyuwings.memotrace.photo.LibraryImage
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import kotlin.math.max
 
 internal const val ALL_ALBUMS_KEY = "__all__"
@@ -20,6 +21,29 @@ internal data class LibraryAlbum(
 internal data class LibraryDayGroup(
     val date: LocalDate?,
     val images: List<LibraryImage>,
+)
+
+internal data class AlbumDateRange(
+    val start: LocalDate,
+    val end: LocalDate,
+) {
+    init {
+        require(!end.isBefore(start)) { "Date range end must not be before start" }
+    }
+
+    operator fun contains(date: LocalDate): Boolean =
+        !date.isBefore(start) && !date.isAfter(end)
+
+    companion object {
+        fun of(first: LocalDate, second: LocalDate): AlbumDateRange =
+            if (!second.isBefore(first)) AlbumDateRange(first, second) else AlbumDateRange(second, first)
+    }
+}
+
+internal data class DateClusterSuggestion(
+    val range: AlbumDateRange,
+    val activeDays: Int,
+    val photoCount: Int,
 )
 
 /** One ordered index covers album previews, cross-album selection and the final URI lookup. */
@@ -45,6 +69,102 @@ internal class LibraryGrid(val days: List<LibraryDayGroup>) {
     val indexById = buildMap(orderedIds.size) {
         orderedIds.forEachIndexed { index, id -> put(id, index) }
     }
+    val dateBounds: AlbumDateRange? = run {
+        val newest = days.firstOrNull { it.date != null }?.date ?: return@run null
+        val oldest = days.lastOrNull { it.date != null }?.date ?: return@run null
+        AlbumDateRange.of(oldest, newest)
+    }
+    val consecutiveDateClusters: List<DateClusterSuggestion> = detectConsecutiveDateClusters(days)
+
+    fun filterByDateRange(range: AlbumDateRange?): LibraryGrid {
+        if (range == null) return this
+        return LibraryGrid(days.filter { it.date != null && it.date in range })
+    }
+
+    fun countInRange(range: AlbumDateRange): Int =
+        days.sumOf { day -> if (day.date != null && day.date in range) day.images.size else 0 }
+
+    fun photoIdsInRange(range: AlbumDateRange): List<Long> = buildList {
+        for (day in days) {
+            if (day.date != null && day.date in range) {
+                day.images.mapTo(this) { it.id }
+            }
+        }
+    }
+}
+
+/**
+ * Detects multi-day photo bursts across calendar boundaries (month/year/leap-year safe).
+ * Expects [days] ordered newest-to-oldest, as produced by [LibraryCatalog.gridFor].
+ */
+internal fun detectConsecutiveDateClusters(
+    days: List<LibraryDayGroup>,
+    maxGapDays: Long = 1L,
+    minActiveDays: Int = 2,
+    limit: Int = 6,
+): List<DateClusterSuggestion> {
+    if (limit <= 0) return emptyList()
+    val dated = days.filter { it.date != null && it.images.isNotEmpty() }
+    if (dated.isEmpty()) return emptyList()
+
+    val result = mutableListOf<DateClusterSuggestion>()
+    var clusterEnd = dated.first().date!!
+    var clusterStart = clusterEnd
+    var activeDays = 1
+    var photoCount = dated.first().images.size
+
+    fun flush() {
+        if (activeDays >= minActiveDays && result.size < limit) {
+            result.add(
+                DateClusterSuggestion(
+                    range = AlbumDateRange.of(clusterStart, clusterEnd),
+                    activeDays = activeDays,
+                    photoCount = photoCount,
+                ),
+            )
+        }
+    }
+
+    for (i in 1 until dated.size) {
+        val next = dated[i]
+        val nextDate = next.date!!
+        val gap = ChronoUnit.DAYS.between(nextDate, clusterStart)
+        if (gap in 1L..maxGapDays) {
+            clusterStart = nextDate
+            activeDays += 1
+            photoCount += next.images.size
+        } else {
+            flush()
+            if (result.size >= limit) return result
+            clusterEnd = nextDate
+            clusterStart = nextDate
+            activeDays = 1
+            photoCount = next.images.size
+        }
+    }
+    flush()
+    return result
+}
+
+/**
+ * Adds or removes every ID in [orderedRangeIds] while keeping selections outside the range untouched.
+ */
+internal fun applyDateRangeSelection(
+    orderedRangeIds: List<Long>,
+    currentSelection: List<Long>,
+    select: Boolean,
+): List<Long> {
+    if (orderedRangeIds.isEmpty()) return currentSelection
+    if (!select) {
+        val removeSet = orderedRangeIds.toHashSet()
+        return currentSelection.filterNot { it in removeSet }
+    }
+    val result = currentSelection.toMutableList()
+    val existing = result.toHashSet()
+    for (id in orderedRangeIds) {
+        if (existing.add(id)) result.add(id)
+    }
+    return result
 }
 
 internal data class DragSelectionResult(

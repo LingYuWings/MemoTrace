@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +59,7 @@ import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.trip.PlaceGroupLabel
 import com.lingyuwings.memotrace.trip.Trip
 import com.lingyuwings.memotrace.ui.theme.standardFastEffects
+import java.time.LocalDate
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -95,23 +95,38 @@ internal fun TripDetailScreen(
     val context = LocalContext.current
     var page by rememberSaveable(tripId) { mutableStateOf(TripPage.Timeline) }
     val timelineState = rememberLazyGridState()
-    val placeListState = rememberLazyListState()
-    val noteListState = rememberLazyListState()
+    val placeGridState = rememberLazyGridState()
     var editingLocationPhotoIds by rememberSaveable(tripId) { mutableStateOf(emptyList<Long>()) }
     var selectionResetNonce by remember(tripId) { mutableIntStateOf(0) }
     var selectedGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
+    var selectedVisitDayText by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
     var mapFocusGroupKey by rememberSaveable(tripId) { mutableStateOf<String?>(null) }
     var managingPhotos by remember(tripId, page, selectedGroupKey) { mutableStateOf(false) }
+    val tripNotes by notes.notes.collectAsStateWithLifecycle(initialValue = emptyList())
+    val activePanel = notes.editor.panel
     val places = rememberPlaces(
         photos, groupLabels,
-        needed = page == TripPage.Groups || page == TripPage.Map || editingLocationPhotoIds.isNotEmpty(),
+        needed = page == TripPage.Groups || page == TripPage.Map ||
+            editingLocationPhotoIds.isNotEmpty() || activePanel != null,
     )
+    val selectedVisitDay = remember(selectedVisitDayText) {
+        selectedVisitDayText?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    }
+    val selectedGroup = remember(places, selectedGroupKey) {
+        selectedGroupKey?.let { key -> places?.groups?.firstOrNull { it.key == key } }
+    }
     val mapApiKey = userApiKeys.forProvider(mapProvider)
     val importing = importState is PhotoImportState.Running
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var menuExpanded by remember { mutableStateOf(false) }
+
+    fun openNoteForPlace(place: PhotoPlaceGroup?, day: LocalDate?, initialBody: String = "") {
+        val anchor = place?.let { NotePlaceAnchor(it.key, it.center.latitude, it.center.longitude) }
+        val noteDay = day ?: place?.photos?.firstNotNullOfOrNull { parsePhotoDate(it.capturedAtText) } ?: LocalDate.now()
+        notes.editor.create(today = noteDay, place = anchor, initialBody = initialBody)
+    }
 
     fun showMessage(message: String) {
         scope.launch {
@@ -124,21 +139,18 @@ internal fun TripDetailScreen(
         scrollBehavior.state.contentOffset = 0f
     }
 
-    if (page == TripPage.Notes) {
-        val panel = notes.editor.panel
-        if (panel != null) {
-            TripNoteScreen(panel, notes.editor)
-            return
-        }
+    if (activePanel != null) {
+        TripNoteScreen(activePanel, notes.editor, places?.groups.orEmpty())
+        return
     }
 
     val compactActions = useCompactJournalActions()
-    val writeNote = page == TripPage.Notes
+    val writeNote = page == TripPage.Groups && selectedGroup != null && !managingPhotos
     val showPrimaryAction = trip != null && (writeNote || (page != TripPage.Map && !importing && !managingPhotos))
     val primaryLabel = if (writeNote) R.string.notes_new else R.string.photo_add
     val primaryIcon = if (writeNote) R.drawable.ic_edit else R.drawable.ic_home_add_photo
     val onPrimaryAction: () -> Unit = {
-        if (writeNote) notes.editor.create() else onAddPhotos()
+        if (writeNote) openNoteForPlace(selectedGroup, selectedVisitDay) else onAddPhotos()
     }
 
     Scaffold(
@@ -166,7 +178,7 @@ internal fun TripDetailScreen(
                             Icon(painterResource(primaryIcon), stringResource(primaryLabel))
                         }
                     }
-                    if (trip != null && page != TripPage.Notes && !managingPhotos) {
+                    if (trip != null && !managingPhotos) {
                         Box {
                             IconButton(onClick = { menuExpanded = true }) {
                                 Icon(
@@ -200,6 +212,16 @@ internal fun TripDetailScreen(
                                         onOpenFiles()
                                     },
                                 )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.notes_new)) },
+                                    leadingIcon = {
+                                        Icon(painterResource(R.drawable.ic_edit), contentDescription = null)
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        openNoteForPlace(null, null)
+                                    },
+                                )
                             }
                         }
                     }
@@ -231,6 +253,7 @@ internal fun TripDetailScreen(
                                 onClick = {
                                     if (tab == TripPage.Groups && page == TripPage.Groups) {
                                         selectedGroupKey = null
+                                        selectedVisitDayText = null
                                     }
                                     page = tab
                                 },
@@ -263,10 +286,6 @@ internal fun TripDetailScreen(
                         label = "trip page",
                     ) { current ->
                         when (current) {
-                            TripPage.Notes -> {
-                                val entries by notes.notes.collectAsStateWithLifecycle(initialValue = null)
-                                TripNotesList(entries, noteListState, notes.editor::open)
-                            }
                             TripPage.Timeline -> PhotoTimeline(
                                 gridState = timelineState,
                                 onManagingChange = { managingPhotos = it },
@@ -284,11 +303,31 @@ internal fun TripDetailScreen(
                             } else PlaceGroupsScreen(
                                 groups = places.groups,
                                 unlocatedCount = places.unlocatedCount,
-                                listState = placeListState,
+                                notes = tripNotes,
+                                selectedVisitDay = selectedVisitDay,
+                                gridState = placeGridState,
                                 onManagingChange = { managingPhotos = it },
                                 selectedGroupKey = selectedGroupKey,
-                                onSelectGroup = { selectedGroupKey = it },
+                                onSelectGroup = {
+                                    selectedGroupKey = it
+                                    if (it == null) selectedVisitDayText = null
+                                },
+                                onSelectVisit = { key, day ->
+                                    selectedGroupKey = key
+                                    selectedVisitDayText = day?.toString()
+                                },
                                 onEditGroup = onEditGroup,
+                                onCreateNote = { place, day -> openNoteForPlace(place, day) },
+                                onConvertLegacyNote = { place, day ->
+                                    openNoteForPlace(place, day, initialBody = place.note.orEmpty())
+                                },
+                                onOpenNote = { note, place ->
+                                    val resolved = place?.let { NotePlaceAnchor(it.key, it.center.latitude, it.center.longitude) }
+                                    notes.editor.open(note, resolved)
+                                },
+                                onClearLegacyNote = { place ->
+                                    onEditGroup(place, place.customName.orEmpty(), "")
+                                },
                                 journal = journal,
                                 onLocateOnMap = { group ->
                                     mapFocusGroupKey = group.key
@@ -317,6 +356,7 @@ internal fun TripDetailScreen(
                                 onFocusConsumed = { mapFocusGroupKey = null },
                                 onOpenGroup = { group ->
                                     selectedGroupKey = group.key
+                                    selectedVisitDayText = null
                                     page = TripPage.Groups
                                 },
                                 onEditPhoto = { editingLocationPhotoIds = listOf(it.id) },
@@ -401,7 +441,6 @@ private enum class TripPage(val title: Int) {
     Timeline(R.string.trip_timeline),
     Groups(R.string.trip_groups),
     Map(R.string.trip_map),
-    Notes(R.string.trip_notes),
 }
 
 @Composable

@@ -77,7 +77,7 @@ internal class ArchiveProtection private constructor(
             val header = parseRecord(bytes)
             valid(header.string("format") == expectedFormat)
             val version = header.count("version", Int.MAX_VALUE)
-            if (version != 1 && !(expectedFormat == JOURNAL_FORMAT && version == 2)) throw BackupVersionException()
+            if (version != 1 && !(expectedFormat == JOURNAL_FORMAT && version in 2..3)) throw BackupVersionException()
             when (header.string("encryption")) {
                 "none" -> return ArchiveProtection(bytes, null, version)
                 PROTECTION -> Unit

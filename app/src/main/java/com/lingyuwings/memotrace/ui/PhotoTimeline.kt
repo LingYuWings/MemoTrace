@@ -104,12 +104,19 @@ internal fun PhotoTimeline(
     selectionResetNonce: Int = 0,
     gridState: LazyGridState = rememberLazyGridState(),
     onManagingChange: (Boolean) -> Unit = {},
+    headerContent: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     if (photos.isEmpty()) {
+        if (headerContent != null) {
+            Column(modifier.fillMaxSize()) { headerContent() }
+            return
+        }
         JournalEmptyState(
             icon = R.drawable.ic_photo,
             title = R.string.trip_timeline_empty,
             description = stringResource(R.string.photo_empty_description),
+            modifier = modifier,
         )
         return
     }
@@ -178,7 +185,7 @@ internal fun PhotoTimeline(
     val selectedSet = remember(activeSelection) { activeSelection.toSet() }
     val canManage = onBatchEditLocation != null || onDeletePhotos != null || onClearLocations != null
 
-    Column(Modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize()) {
         if (managing && canManage) {
             val allSelected = visiblePhotos.isNotEmpty() && activeSelection.size == visiblePhotos.size
             val selectedLocatedIds = remember(activeSelection, selectionIndex) {
@@ -323,6 +330,15 @@ internal fun PhotoTimeline(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                if (headerContent != null) {
+                    item(
+                        key = "timeline_header",
+                        span = { GridItemSpan(maxLineSpan) },
+                        contentType = "timeline_header",
+                    ) {
+                        headerContent()
+                    }
+                }
                 groups.forEachIndexed { index, group ->
                     item(
                         key = "day-${group.date?.toString() ?: "unknown"}",

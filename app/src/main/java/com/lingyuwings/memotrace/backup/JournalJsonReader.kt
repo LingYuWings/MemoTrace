@@ -22,7 +22,8 @@ internal class JournalJsonReader(input: InputStream, private val checkActive: ()
         checkActive()
         val header = rawObject(4096)
         val protection = ArchiveProtection.open(header, password, JOURNAL_FORMAT)
-        val includeNotes = protection.version == 2
+        val includeNotes = protection.version >= 2
+        val includeNotePlaces = protection.version == 3
         val encrypted = protection.encrypted
         valid(parseRecord(header).size() == if (encrypted) 6 else 3)
         val digest = MessageDigest.getInstance("SHA-256")
@@ -86,7 +87,7 @@ internal class JournalJsonReader(input: InputStream, private val checkActive: ()
                 expect('[')
                 repeat(data.count("noteCount", Int.MAX_VALUE)) { j ->
                     if (j > 0) expect(',')
-                    notes += record("$path/notes/$j", 2).toTripNote()
+                    notes += record("$path/notes/$j", if (includeNotePlaces) 5 else 2).toTripNote(includeNotePlaces)
                 }
                 expect(']')
             }

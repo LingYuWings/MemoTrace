@@ -2,24 +2,23 @@ package com.lingyuwings.memotrace.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -44,14 +43,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.PhotoPlaceGroup
 import com.lingyuwings.memotrace.photo.TripPhoto
+import com.lingyuwings.memotrace.trip.TripNote
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -69,10 +74,17 @@ internal fun PlaceGroupsScreen(
     onDeletePhotos: suspend (List<Long>) -> Unit,
     onOpenTimeline: () -> Unit,
     modifier: Modifier = Modifier,
+    notes: List<TripNote> = emptyList(),
+    selectedVisitDay: LocalDate? = null,
+    onSelectVisit: ((String, LocalDate?) -> Unit)? = null,
+    onCreateNote: (PhotoPlaceGroup?, LocalDate?) -> Unit = { _, _ -> },
+    onConvertLegacyNote: ((PhotoPlaceGroup, LocalDate?) -> Unit)? = null,
+    onOpenNote: (TripNote, PhotoPlaceGroup?) -> Unit = { _, _ -> },
+    onClearLegacyNote: (suspend (PhotoPlaceGroup) -> Unit)? = null,
     onBatchEditLocation: ((List<Long>) -> Unit)? = null,
     onShowMessage: (String) -> Unit = {},
     selectionResetNonce: Int = 0,
-    listState: LazyListState = rememberLazyListState(),
+    gridState: LazyGridState = rememberLazyGridState(),
     onManagingChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -81,9 +93,10 @@ internal fun PlaceGroupsScreen(
     var clearingGroupKey by rememberSaveable { mutableStateOf<String?>(null) }
     var clearing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val resolvedNotes = remember(groups, notes) { resolvePlaceNotes(groups, notes) }
     val selectedGroup = selectedGroupKey?.let { key -> groups.firstOrNull { it.key == key } }
 
-    if (groups.isEmpty()) {
+    if (groups.isEmpty() && notes.isEmpty()) {
         JournalEmptyState(
             icon = R.drawable.ic_location,
             title = R.string.place_groups_empty_title,
@@ -96,6 +109,9 @@ internal fun PlaceGroupsScreen(
         ) {
             if (unlocatedCount > 0) {
                 FilledTonalButton(onClick = onOpenTimeline) { Text(stringResource(R.string.amap_open_timeline)) }
+                OutlinedButton(onClick = { onCreateNote(null, null) }) { Text(stringResource(R.string.notes_new)) }
+            } else {
+                FilledTonalButton(onClick = { onCreateNote(null, null) }) { Text(stringResource(R.string.notes_new)) }
             }
         }
         return
@@ -103,13 +119,37 @@ internal fun PlaceGroupsScreen(
 
     if (selectedGroup != null) {
         BackHandler { onSelectGroup(null) }
+        val placeNotes = resolvedNotes.byGroupKey[selectedGroup.key].orEmpty()
         PlaceGroupDetailView(
             group = selectedGroup,
+            placeNotes = placeNotes,
+            selectedVisitDay = selectedVisitDay,
             journal = journal,
             onBackToList = { onSelectGroup(null) },
             onRename = { renamingKey = selectedGroup.key },
             onLocateOnMap = { onLocateOnMap(selectedGroup) },
             onClearGroupLocations = { clearingGroupKey = selectedGroup.key },
+            onCreateNote = { day -> onCreateNote(selectedGroup, day) },
+            onConvertLegacyNote = { day ->
+                if (onConvertLegacyNote != null) onConvertLegacyNote(selectedGroup, day)
+                else onCreateNote(selectedGroup, day)
+            },
+            onOpenNote = { note -> onOpenNote(note, selectedGroup) },
+            onClearLegacyNote = {
+                scope.launch {
+                    try {
+                        if (onClearLegacyNote != null) {
+                            onClearLegacyNote(selectedGroup)
+                        } else {
+                            onEditGroup(selectedGroup, selectedGroup.customName.orEmpty(), "")
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        onShowMessage(context.getString(R.string.photo_action_failed))
+                    }
+                }
+            },
             onEditLocation = onEditLocation,
             onBatchEditLocation = onBatchEditLocation,
             onClearLocations = onClearLocations,
@@ -120,22 +160,68 @@ internal fun PlaceGroupsScreen(
             modifier = modifier,
         )
     } else {
-        LazyColumn(
-            state = listState,
-            modifier = modifier.fillMaxSize().wrapContentWidth().widthIn(max = 640.dp).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = journalBottomPadding()),
+        val sections = remember(groups, notes) { groupPlacesByDay(groups, notes) }
+        val fontScale = LocalDensity.current.fontScale
+        val minCardWidth = if (fontScale > 1.3f) 156.dp * fontScale else 156.dp
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = minCardWidth),
+            state = gridState,
+            modifier = modifier.fillMaxSize().wrapContentWidth().widthIn(max = 720.dp).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = journalBottomPadding()),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(groups, key = { it.key }) { group ->
-                PlaceGroupCard(
-                    group = group,
-                    dates = dates,
-                    onOpen = { onSelectGroup(group.key) },
-                    onRename = { renamingKey = group.key },
-                )
+            sections.forEachIndexed { sectionIndex, section ->
+                item(
+                    key = "day-${section.date?.toString() ?: "unknown"}",
+                    span = { GridItemSpan(maxLineSpan) },
+                    contentType = "place_day_header",
+                ) {
+                    val dayHeading = if (section.date != null && section.dayNumber != null) {
+                        stringResource(R.string.place_day_heading, section.dayNumber, dates.heading(section.date))
+                    } else {
+                        stringResource(R.string.photo_date_unknown)
+                    }
+                    Text(
+                        text = dayHeading,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(top = if (sectionIndex == 0) 2.dp else 10.dp)
+                            .semantics { heading() },
+                    )
+                }
+                items(
+                    items = section.visits,
+                    key = { it.key },
+                    contentType = { "place_visit_card" },
+                ) { visit ->
+                    PlaceGroupCard(
+                        visit = visit,
+                        onOpen = {
+                            if (onSelectVisit != null) onSelectVisit(visit.group.key, visit.date)
+                            else onSelectGroup(visit.group.key)
+                        },
+                        onRename = { renamingKey = visit.group.key },
+                    )
+                }
+                items(
+                    items = section.unlinkedNotes,
+                    key = { "unlinked-note-${it.id}" },
+                    span = { GridItemSpan(maxLineSpan) },
+                    contentType = { "unlinked_note_card" },
+                ) { note ->
+                    UnlinkedTripNoteCard(
+                        note = note,
+                        onOpen = { onOpenNote(note, null) },
+                    )
+                }
             }
             if (unlocatedCount > 0) {
-                item(key = "unlocated_hint") {
+                item(
+                    key = "unlocated_hint",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         shape = MaterialTheme.shapes.large,
@@ -165,7 +251,7 @@ internal fun PlaceGroupsScreen(
         EditPlaceGroupDialog(
             group = renamingGroup,
             onDismiss = { renamingKey = null },
-            onSave = { name, note -> onEditGroup(renamingGroup, name, note) },
+            onSave = { name -> onEditGroup(renamingGroup, name, renamingGroup.note.orEmpty()) },
         )
     }
 
@@ -212,15 +298,96 @@ internal fun PlaceGroupsScreen(
 
 @Composable
 private fun PlaceGroupCard(
-    group: PhotoPlaceGroup,
-    dates: JournalDates,
+    visit: PlaceDayVisit,
     onOpen: () -> Unit,
     onRename: () -> Unit,
 ) {
+    val group = visit.group
     val displayName = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
-    val firstDate = remember(group.photos) {
-        group.photos.firstNotNullOfOrNull { parsePhotoDate(it.capturedAtText) }
+    val photoCountText = pluralStringResource(
+        R.plurals.place_group_photo_count,
+        visit.dayPhotos.size,
+        visit.dayPhotos.size,
+    )
+    val metaLine = if (visit.totalPlaceNotes > 0) {
+        val noteCountText = pluralStringResource(
+            R.plurals.home_note_count,
+            visit.totalPlaceNotes,
+            visit.totalPlaceNotes,
+        )
+        "$photoCountText · $noteCountText"
+    } else {
+        photoCountText
     }
+    val previewNote = visit.notesForDay.firstOrNull()?.body
+        ?: group.note?.takeIf { it.isNotBlank() }
+
+    Card(
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            TripCollageCover(
+                thumbnails = visit.collageThumbnails,
+                totalPhotoCount = visit.dayPhotos.size,
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                showOverflowBadge = true,
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, top = 8.dp, end = 4.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = displayName,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    IconButton(onClick = onRename) {
+                        Icon(
+                            painterResource(R.drawable.ic_edit),
+                            contentDescription = stringResource(R.string.place_group_edit_named, displayName),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+                if (!previewNote.isNullOrBlank()) {
+                    Text(
+                        text = remember(previewNote) { previewNote.trim().take(120) },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnlinkedTripNoteCard(
+    note: TripNote,
+    onOpen: () -> Unit,
+) {
     Card(
         onClick = onOpen,
         modifier = Modifier.fillMaxWidth(),
@@ -228,57 +395,20 @@ private fun PlaceGroupCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PhotoThumbnail(
-                    photo = group.coverPhoto,
-                    modifier = Modifier.size(56.dp),
-                    shape = MaterialTheme.shapes.medium,
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = displayName,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = pluralStringResource(R.plurals.place_group_photo_count, group.photos.size, group.photos.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onRename) {
-                    Icon(
-                        painterResource(R.drawable.ic_edit),
-                        contentDescription = stringResource(R.string.place_group_edit_named, displayName),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-            group.note?.let {
-                Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (firstDate != null) {
-                    Text(dates.date(firstDate), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                }
-                Text(
-                    text = stringResource(R.string.photo_coordinates, group.center.latitude, group.center.longitude),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = stringResource(R.string.place_unlinked_note_tag),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = remember(note.body) { note.body.trim().take(512) },
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -286,11 +416,17 @@ private fun PlaceGroupCard(
 @Composable
 private fun PlaceGroupDetailView(
     group: PhotoPlaceGroup,
+    placeNotes: List<TripNote>,
+    selectedVisitDay: LocalDate?,
     journal: PhotoJournalActions,
     onBackToList: () -> Unit,
     onRename: () -> Unit,
     onLocateOnMap: () -> Unit,
     onClearGroupLocations: () -> Unit,
+    onCreateNote: (LocalDate?) -> Unit,
+    onConvertLegacyNote: (LocalDate?) -> Unit,
+    onOpenNote: (TripNote) -> Unit,
+    onClearLegacyNote: () -> Unit,
     onEditLocation: (TripPhoto) -> Unit,
     onBatchEditLocation: ((List<Long>) -> Unit)?,
     onClearLocations: suspend (List<Long>) -> Unit,
@@ -302,95 +438,222 @@ private fun PlaceGroupDetailView(
 ) {
     val displayName = group.customName ?: stringResource(R.string.place_group_default_name, group.index)
     val dates = rememberJournalDates()
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val headerMaxHeight = maxHeight * 0.6f
-        Column(Modifier.fillMaxSize()) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth().heightIn(max = headerMaxHeight),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+    val defaultNoteDay = remember(selectedVisitDay, group.photos) {
+        selectedVisitDay ?: group.photos.firstNotNullOfOrNull { parsePhotoDate(it.capturedAtText) }
+    }
+    PhotoTimeline(
+        photos = group.photos,
+        journal = journal,
+        onEditLocation = onEditLocation,
+        onBatchEditLocation = onBatchEditLocation,
+        onClearLocations = onClearLocations,
+        onDeletePhotos = onDeletePhotos,
+        onShowMessage = onShowMessage,
+        showFilterBar = false,
+        selectionResetNonce = selectionResetNonce,
+        onManagingChange = onManagingChange,
+        modifier = modifier,
+        headerContent = {
+            Column(Modifier.fillMaxWidth()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    TextButton(
-                        onClick = onBackToList,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(stringResource(R.string.place_group_back_to_list))
-                    }
-                    Text(
-                        text = displayName,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = listOf(
-                            pluralStringResource(R.plurals.place_group_photo_count, group.photos.size, group.photos.size),
-                            stringResource(R.string.photo_coordinates, group.center.latitude, group.center.longitude),
-                        ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    group.note?.let {
-                        Text(it, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    group.stay?.let { stay ->
+                        TextButton(
+                            onClick = onBackToList,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
+                        ) {
+                            Text(stringResource(R.string.place_group_back_to_list))
+                        }
                         Text(
-                            stringResource(
-                                R.string.place_stay,
-                                dates.capture(stay.start, seconds = true) ?: stringResource(R.string.photo_date_unknown),
-                                dates.capture(stay.end, seconds = true) ?: stringResource(R.string.photo_date_unknown),
-                                LocalContext.current.resources.formatStayDuration(stay.minutes),
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = displayName,
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onRename) {
-                            Text(stringResource(R.string.place_group_rename))
+                        Text(
+                            text = listOf(
+                                pluralStringResource(R.plurals.place_group_photo_count, group.photos.size, group.photos.size),
+                                stringResource(R.string.photo_coordinates, group.center.latitude, group.center.longitude),
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        group.stay?.let { stay ->
+                            Text(
+                                stringResource(
+                                    R.string.place_stay,
+                                    dates.capture(stay.start, seconds = true) ?: stringResource(R.string.photo_date_unknown),
+                                    dates.capture(stay.end, seconds = true) ?: stringResource(R.string.photo_date_unknown),
+                                    LocalContext.current.resources.formatStayDuration(stay.minutes),
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
-                        Button(onClick = onLocateOnMap) {
-                            Text(stringResource(R.string.place_group_locate_on_map))
+                        val legacyNote = group.note?.takeIf { it.isNotBlank() }
+                        if (legacyNote != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.place_legacy_note_label),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(legacyNote, style = MaterialTheme.typography.bodyMedium)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(
+                                            onClick = { onConvertLegacyNote(defaultNoteDay) },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Text(stringResource(R.string.place_legacy_note_convert))
+                                        }
+                                        TextButton(
+                                            onClick = onClearLegacyNote,
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Text(stringResource(R.string.place_legacy_note_clear))
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        TextButton(onClick = onClearGroupLocations) {
-                            Text(stringResource(R.string.place_group_clear_location))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Button(
+                                onClick = { onCreateNote(defaultNoteDay) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.notes_new))
+                            }
+                            OutlinedButton(
+                                onClick = onRename,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.place_group_rename))
+                            }
+                            OutlinedButton(
+                                onClick = onLocateOnMap,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.place_group_locate_on_map))
+                            }
+                            TextButton(
+                                onClick = onClearGroupLocations,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.place_group_clear_location))
+                            }
                         }
                     }
                 }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.trip_notes),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
+                        if (placeNotes.isNotEmpty()) {
+                            TextButton(
+                                onClick = { onCreateNote(defaultNoteDay) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.notes_new))
+                            }
+                        }
+                    }
+                    if (placeNotes.isEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = MaterialTheme.shapes.large,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.place_notes_empty_hint),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(
+                                    onClick = { onCreateNote(defaultNoteDay) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text(stringResource(R.string.notes_new))
+                                }
+                            }
+                        }
+                    } else {
+                        placeNotes.forEach { note ->
+                            Card(
+                                onClick = { onOpenNote(note) },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = MaterialTheme.shapes.large,
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = dates.heading(LocalDate.parse(note.day)),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = remember(note.body) { note.body.trim().take(512) },
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider()
             }
-            HorizontalDivider()
-            PhotoTimeline(
-                photos = group.photos,
-                journal = journal,
-                onEditLocation = onEditLocation,
-                onBatchEditLocation = onBatchEditLocation,
-                onClearLocations = onClearLocations,
-                onDeletePhotos = onDeletePhotos,
-                onShowMessage = onShowMessage,
-                showFilterBar = false,
-                selectionResetNonce = selectionResetNonce,
-                onManagingChange = onManagingChange,
-            )
-        }
-    }
+        },
+    )
 }
 
 @Composable
 private fun EditPlaceGroupDialog(
     group: PhotoPlaceGroup,
     onDismiss: () -> Unit,
-    onSave: suspend (String, String) -> Unit,
+    onSave: suspend (String) -> Unit,
 ) {
-    var note by rememberSaveable(group.key) { mutableStateOf(group.note.orEmpty()) }
     var draft by rememberSaveable(group.key) { mutableStateOf(group.customName.orEmpty()) }
     JournalDialog(
         title = stringResource(R.string.place_group_rename_dialog_title),
         dismiss = onDismiss,
-        save = { onSave(draft, note) },
+        save = { onSave(draft) },
     ) { enabled ->
         OutlinedTextField(
             value = draft,
@@ -401,7 +664,6 @@ private fun EditPlaceGroupDialog(
             enabled = enabled,
             modifier = Modifier.fillMaxWidth(),
         )
-        NoteField(note, R.string.place_note, enabled) { note = it }
         if (draft.isNotEmpty()) {
             TextButton(enabled = enabled, onClick = { draft = "" }) {
                 Text(stringResource(R.string.place_group_rename_clear))
