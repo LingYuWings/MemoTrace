@@ -6,7 +6,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val NearbyDistanceMeters = 1_000.0
-private const val EarthRadiusMeters = 6_371_008.8
+internal const val EarthRadiusMeters = 6_371_008.8
 
 internal data class Wgs84(val latitude: Double, val longitude: Double) {
     companion object {

@@ -166,10 +166,6 @@ internal class JournalBackup(private val context: Context, private val database:
 
     private suspend fun insertTrip(row: ArchiveTrip, onPhoto: (String) -> Unit) {
         val tripId = database.tripDao().insert(row.trip.copy(id = 0, coverPhotoId = null))
-        for (note in row.notes) {
-            currentCoroutineContext().ensureActive()
-            database.tripNoteDao().insert(note.copy(id = 0, tripId = tripId))
-        }
         val groupKeys = HashMap<String, String>()
         // The oldest local ID breaks timestamp ties and also determines the default place group key.
         for (photo in row.photos.sortedBy { it.id }) {
@@ -182,6 +178,11 @@ internal class JournalBackup(private val context: Context, private val database:
             // The original anchor photo may have been deleted. Preserve spatial matching in that case.
             val newKey = groupKeys[label.groupKey] ?: "anchor-$i"
             database.placeGroupLabelDao().upsert(label.copy(id = 0, tripId = tripId, groupKey = newKey))
+        }
+        for (note in row.notes) {
+            currentCoroutineContext().ensureActive()
+            val remappedKey = note.placeGroupKey?.let { groupKeys[it] ?: it }
+            database.tripNoteDao().insert(note.copy(id = 0, tripId = tripId, placeGroupKey = remappedKey))
         }
     }
 }

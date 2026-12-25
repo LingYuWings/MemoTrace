@@ -67,7 +67,7 @@ interface TripDao {
         TripSegmentRoute::class,
         CachedRouteQuery::class,
     ],
-    version = 7,
+    version = 8,
 )
 abstract class TripDatabase : RoomDatabase() {
     abstract fun tripDao(): TripDao
@@ -207,6 +207,18 @@ abstract class TripDatabase : RoomDatabase() {
             }
         }
 
+        internal val migration7To8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE trip_notes ADD COLUMN placeGroupKey TEXT")
+                db.execSQL("ALTER TABLE trip_notes ADD COLUMN anchorLatitude REAL")
+                db.execSQL("ALTER TABLE trip_notes ADD COLUMN anchorLongitude REAL")
+                db.execSQL(
+                    "CREATE INDEX index_trip_notes_tripId_placeGroupKey_day_id " +
+                        "ON trip_notes(tripId, placeGroupKey, day, id)",
+                )
+            }
+        }
+
         @Volatile
         private var instance: TripDatabase? = null
 
@@ -215,7 +227,15 @@ abstract class TripDatabase : RoomDatabase() {
                 context.applicationContext,
                 TripDatabase::class.java,
                 "memotrace.db",
-            ).addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7)
+            ).addMigrations(
+                migration1To2,
+                migration2To3,
+                migration3To4,
+                migration4To5,
+                migration5To6,
+                migration6To7,
+                migration7To8,
+            )
                 .build().also { instance = it }
         }
     }

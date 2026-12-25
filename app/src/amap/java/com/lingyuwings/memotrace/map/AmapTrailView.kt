@@ -49,7 +49,7 @@ internal fun AmapTrailView(
     apiKey: String,
     groups: List<PhotoPlaceGroup>,
     anchors: Map<Wgs84, RoutePoint>,
-    lines: List<List<RoutePoint>>,
+    schedule: PlaybackSchedule,
     onGroupClick: (PhotoPlaceGroup) -> Unit,
     onLoadState: (MapLoadState) -> Unit,
     modifier: Modifier = Modifier,
@@ -94,7 +94,7 @@ internal fun AmapTrailView(
         factory = { view.create() },
         modifier = modifier,
         update = {
-            view.draw(groups, anchors, lines, dark, markerPalette)
+            view.draw(groups, anchors, schedule, dark, markerPalette)
             view.updatePlayback(playbackFrame)
         },
     )
@@ -151,10 +151,10 @@ private class AmapTrailController(
     private var dark: Boolean? = null
     private var markerPalette: MarkerPalette? = null
     private var currentZoom = 14.0
-    private var tripOverviewZoom = 11.0
+    private var cameraTrack: PlaybackCameraTrack? = null
     private var lastClusteredZoom = Double.NaN
     private var groups = emptyList<PhotoPlaceGroup>()
-    private var lines = emptyList<List<RoutePoint>>()
+    private var schedule = PlaybackSchedule(emptyList(), 0L)
     private val clusterMarkers = mutableListOf<Marker>()
     private var overviewWidth = 0.0
     private var overviewHeight = 0.0
@@ -255,7 +255,7 @@ private class AmapTrailController(
     fun draw(
         newGroups: List<PhotoPlaceGroup>,
         newAnchors: Map<Wgs84, RoutePoint>,
-        newLines: List<List<RoutePoint>>,
+        newSchedule: PlaybackSchedule,
         useDarkMap: Boolean,
         newMarkerPalette: MarkerPalette,
     ) {
@@ -269,16 +269,16 @@ private class AmapTrailController(
                 dark = useDarkMap
             }
             markerPalette = newMarkerPalette
-            if (!themeChanged && !paletteChanged && newGroups == groups && newLines == lines &&
+            if (!themeChanged && !paletteChanged && newGroups == groups && newSchedule == schedule &&
                 newAnchors == projectedAnchors
             ) return
             if (newAnchors != projectedAnchors) {
                 projectedAnchors = newAnchors
                 mapCoordinates = newAnchors.mapValues { (_, point) -> LatLng(point.latitude, point.longitude) }
-                overviewWidth = 0.0
             }
+            cameraTrack = null
             groups = newGroups
-            lines = newLines
+            schedule = newSchedule
             fitInitialCamera()
             redrawOverlays()
         } catch (_: Exception) {
@@ -296,6 +296,7 @@ private class AmapTrailController(
             if (playbackActive) {
                 clearPlaybackOverlays()
                 playbackActive = false
+                cameraTrack = null
                 playbackCameraState = null
                 lastPlaybackElapsedMs = -1L
                 lastPlaybackFrameNanos = 0L
@@ -365,51 +366,21 @@ private class AmapTrailController(
                 )
             }
             if (!frame.finished && frame.elapsedMs != lastPlaybackElapsedMs) {
-                // Frame-rate-independent damped follow with leg-aware zoom avoids jarring jumps on 60/120Hz screens.
-                val nowNanos = System.nanoTime()
-                val restarted = playbackCameraState == null ||
-                    lastPlaybackFrameNanos == 0L ||
-                    nowNanos - lastPlaybackFrameNanos > 200_000_000L
-                val dtSec = if (restarted) {
-                    0.016
-                } else {
-                    ((nowNanos - lastPlaybackFrameNanos) / 1_000_000_000.0).coerceIn(0.001, 0.05)
-                }
-                val seek = frame.isSeekFrom(lastPlaybackElapsedMs)
-                lastPlaybackFrameNanos = nowNanos
-                lastPlaybackElapsedMs = frame.elapsedMs
-
-                val camPos = map.cameraPosition
-                val currentCam = if (restarted || playbackCameraState == null) {
+                if (lastPlaybackFinished) map.stopAnimation()
+                val now = System.nanoTime()
+                // Only cross the SDK boundary to read the live position on entry or after a pause.
+                val previous = playbackCameraState
+                val current = if (previous == null || now - lastPlaybackFrameNanos > 200_000_000L) {
+                    val position = map.cameraPosition
                     PlaybackCameraState(
-                        latitude = camPos?.target?.latitude ?: head.latitude,
-                        longitude = camPos?.target?.longitude ?: head.longitude,
-                        zoom = camPos?.zoom?.toDouble() ?: currentZoom,
+                        position?.target?.latitude ?: head.latitude,
+                        position?.target?.longitude ?: head.longitude,
+                        position?.zoom?.toDouble() ?: currentZoom,
                     )
-                } else {
-                    playbackCameraState!!
-                }
-                val viewWidthPx = (mapView?.width ?: 0).toDouble().coerceAtLeast(360.0 * density)
-                val tileSizePx = DEFAULT_TILE_SIZE_PX * density.coerceIn(1f, 2.5f)
-                val overviewZoom = estimateOverviewZoom()
-                val targetZoom = playbackTargetZoomForLeg(
-                    legDistanceMeters = frame.legDistanceMeters,
-                    tripOverviewZoom = overviewZoom,
-                    latitude = headPoint.latitude,
-                    viewportWidthPx = viewWidthPx,
-                    tileSizePx = tileSizePx,
-                )
-                val nextCam = if (seek) {
-                    PlaybackCameraState(headPoint.latitude, headPoint.longitude, targetZoom)
-                } else stepPlaybackCamera(
-                    current = currentCam,
-                    head = headPoint,
-                    legMidpoint = frame.legMidpoint,
-                    targetZoom = targetZoom,
-                    dtSec = dtSec,
-                    viewportWidthPx = viewWidthPx,
-                    tileSizePx = tileSizePx,
-                )
+                } else previous
+                val nextCam = playbackTrack().follow(frame, lastPlaybackElapsedMs, current)
+                lastPlaybackFrameNanos = now
+                lastPlaybackElapsedMs = frame.elapsedMs
                 playbackCameraState = nextCam
                 currentZoom = nextCam.zoom
                 map.moveCamera(
@@ -426,31 +397,33 @@ private class AmapTrailController(
             playbackCameraState = null
             lastPlaybackElapsedMs = frame.elapsedMs
             lastPlaybackFrameNanos = 0L
-            fitAllGroupsAnimated(animated = !frame.reducedMotion)
+            fitAllGroupsAnimated(
+                animated = !frame.reducedMotion && !frame.seeking,
+                durationMs = PLAYBACK_OVERVIEW_DURATION_MS,
+            )
         } else if (!frame.finished) {
             lastPlaybackFinished = false
         }
     }
 
-    private fun estimateOverviewZoom(): Double {
-        val view = mapView
-        val viewW = (view?.width ?: 0).toDouble()
-        val viewH = (view?.height ?: 0).toDouble()
+    private fun playbackTrack(): PlaybackCameraTrack {
+        val width = (mapView?.width ?: 0).coerceAtLeast(1).toDouble()
+        val height = (mapView?.height ?: 0).coerceAtLeast(1).toDouble()
+        val cached = cameraTrack
+        if (cached != null && overviewWidth == width && overviewHeight == height) return cached
+        overviewWidth = width
+        overviewHeight = height
         val tileSize = DEFAULT_TILE_SIZE_PX * density.coerceIn(1f, 2.5f)
-        if (groups.size >= 2 && viewW > 1.0 && viewH > 1.0 && (overviewWidth != viewW || overviewHeight != viewH)) {
-            overviewWidth = viewW
-            overviewHeight = viewH
-            tripOverviewZoom = computeFitCamera(
-                points = groups.map { it.center },
-                viewportWidthPx = viewW,
-                viewportHeightPx = viewH,
-                paddingPx = 56.0 * density,
-                minZoom = 3.0,
-                maxZoom = 16.0,
-                tileSize = tileSize,
-            ).zoom
-        }
-        return tripOverviewZoom
+        val overview = computeFitCamera(
+            points = groups.map { it.center },
+            viewportWidthPx = width,
+            viewportHeightPx = height,
+            paddingPx = 56.0 * density,
+            minZoom = 3.0,
+            maxZoom = 16.0,
+            tileSize = tileSize,
+        )
+        return PlaybackCameraTrack(schedule, overview.zoom, width, height, tileSize).also { cameraTrack = it }
     }
 
     private fun clearPlaybackOverlays() {
@@ -487,7 +460,10 @@ private class AmapTrailController(
         }
     }
 
-    private fun fitAllGroupsAnimated(animated: Boolean = android.animation.ValueAnimator.areAnimatorsEnabled()) {
+    private fun fitAllGroupsAnimated(
+        animated: Boolean = android.animation.ValueAnimator.areAnimatorsEnabled(),
+        durationMs: Long? = null,
+    ) {
         val map = map ?: return
         val points = groups.mapNotNull { mapCoordinates[it.center] }.distinct()
         if (points.isEmpty()) return
@@ -498,7 +474,11 @@ private class AmapTrailController(
             points.forEach(bounds::include)
             CameraUpdateFactory.newLatLngBounds(bounds.build(), (64 * density).toInt())
         }
-        if (animated) map.animateCamera(update) else map.moveCamera(update)
+        when {
+            !animated -> map.moveCamera(update)
+            durationMs != null -> map.animateCamera(update, durationMs, null)
+            else -> map.animateCamera(update)
+        }
     }
 
     fun focusOn(group: PhotoPlaceGroup) {
@@ -527,7 +507,7 @@ private class AmapTrailController(
         clearPlaybackOverlays()
         map.clear()
         clusterMarkers.clear()
-        for (line in lines) {
+        for (line in schedule.lines) {
             val arc = line.map { LatLng(it.latitude, it.longitude) }
             if (arc.size < 2) continue
             map.addPolyline(
@@ -611,7 +591,6 @@ private class AmapTrailController(
         }
         map.moveCamera(update)
         currentZoom = map.cameraPosition?.zoom?.toDouble() ?: currentZoom
-        tripOverviewZoom = currentZoom
         cameraFitted = true
     }
 }

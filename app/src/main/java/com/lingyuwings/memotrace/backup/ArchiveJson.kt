@@ -70,12 +70,24 @@ internal fun ArchiveTrip.toJson(includeNotes: Boolean = false) = JsonObject().ap
     if (includeNotes) addProperty("noteCount", notes.size)
 }
 
-internal fun TripNote.toJson() = JsonObject().apply {
+internal fun TripNote.toJson(includePlace: Boolean = false) = JsonObject().apply {
     addProperty("day", day)
     addProperty("body", body)
+    if (includePlace) {
+        addProperty("placeGroupKey", placeGroupKey)
+        addProperty("anchorLatitude", anchorLatitude)
+        addProperty("anchorLongitude", anchorLongitude)
+    }
 }
 
-internal fun JsonObject.toTripNote() = TripNote(tripId = 0, day = string("day"), body = string("body"))
+internal fun JsonObject.toTripNote(includePlace: Boolean = false) = TripNote(
+    tripId = 0,
+    day = string("day"),
+    body = string("body"),
+    placeGroupKey = if (includePlace) optionalString("placeGroupKey") else null,
+    anchorLatitude = if (includePlace) coordinate("anchorLatitude") else null,
+    anchorLongitude = if (includePlace) coordinate("anchorLongitude") else null,
+)
 
 internal fun JsonObject.toTrip() = Trip(
     title = string("title"),

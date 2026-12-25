@@ -38,6 +38,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,7 +47,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.DisplayMode
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,10 +66,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -145,6 +153,19 @@ internal fun AlbumPickerScreen(
     var selected by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     var activeAlbumKey by rememberSaveable { mutableStateOf(ALL_ALBUMS_KEY) }
     var showAlbumSheet by rememberSaveable { mutableStateOf(false) }
+    var rangeStartEpochDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    var rangeEndEpochDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showDateRangeSheet by rememberSaveable { mutableStateOf(false) }
+    var showDateRangePicker by rememberSaveable { mutableStateOf(false) }
+    val activeDateRange = remember(rangeStartEpochDay, rangeEndEpochDay) {
+        val start = rangeStartEpochDay
+        val end = rangeEndEpochDay
+        if (start != null && end != null) {
+            AlbumDateRange.of(LocalDate.ofEpochDay(start), LocalDate.ofEpochDay(end))
+        } else {
+            null
+        }
+    }
 
     fun refreshAccess() {
         access = MediaAccess.libraryAccess(context)
@@ -187,39 +208,41 @@ internal fun AlbumPickerScreen(
         if (!requested && !MediaAccess.hasAllAccess(context)) requestAccess()
     }
 
-    val images by produceState<List<LibraryImage>?>(initialValue = null, access, reloadKey) {
-        value = if (access == LibraryAccess.None) emptyList() else loadLibraryImages(context)
-    }
-
     val allPhotosLabel = stringResource(R.string.album_all_photos)
     val dates = rememberJournalDates()
-    val albums = remember(images, context, allPhotosLabel) {
-        buildLibraryAlbums(images.orEmpty(), context::getString)
+    // A permissions change invalidates the old catalog immediately, including the confirmation action.
+    val catalog by key(access, reloadKey, allPhotosLabel) {
+        produceState<LibraryCatalog?>(null) {
+            if (access == LibraryAccess.None) return@produceState
+            val images = loadLibraryImages(context)
+            value = withContext(Dispatchers.Default) { LibraryCatalog(images, context::getString) }
+        }
     }
+    val albums = catalog?.albums.orEmpty()
     val activeAlbum = remember(albums, activeAlbumKey) {
         albums.firstOrNull { it.key == activeAlbumKey } ?: albums.firstOrNull()
     }
     val effectiveAlbumKey = activeAlbum?.key ?: ALL_ALBUMS_KEY
-    val filteredImages = remember(images, effectiveAlbumKey) {
-        images?.let { filterLibraryImagesByAlbum(it, effectiveAlbumKey) }
+    val albumGrid by key(catalog, effectiveAlbumKey) {
+        produceState<LibraryGrid?>(null) {
+            val source = catalog ?: return@produceState
+            value = withContext(Dispatchers.Default) { source.gridFor(effectiveAlbumKey) }
+        }
     }
-    val dayGroups = remember(filteredImages) {
-        filteredImages?.let { groupLibraryImagesByDayNewestFirst(it) }.orEmpty()
+    val visibleGrid = remember(albumGrid, activeDateRange) {
+        albumGrid?.filterByDateRange(activeDateRange)
     }
-    val orderedIds = remember(dayGroups) {
-        dayGroups.flatMap { group -> group.images.map { it.id } }
-    }
-    val indexById = remember(orderedIds) {
-        orderedIds.withIndex().associate { (index, id) -> id to index }
-    }
+    val dayGroups = visibleGrid?.days.orEmpty()
+    val orderedIds = visibleGrid?.orderedIds.orEmpty()
+    val indexById = visibleGrid?.indexById.orEmpty()
 
-    // Preserve selections across album switches; only prune against the full device photo list.
-    val allIds = remember(images) { images?.mapTo(HashSet()) { it.id } }
-    val chosen = remember(selected, allIds) {
-        if (allIds == null) selected else selected.filter { it in allIds }
+    // Preserve selections across album switches. Only the full catalog determines availability.
+    val chosen = remember(selected, catalog) {
+        val available = catalog?.byId
+        if (available == null) emptyList() else selected.filter { it in available }
     }
     val chosenOrderMap = remember(chosen) {
-        chosen.withIndex().associate { (index, id) -> id to index + 1 }
+        buildMap(chosen.size) { chosen.forEachIndexed { index, id -> put(id, index + 1) } }
     }
 
     val gridState = rememberLazyGridState()
@@ -272,6 +295,42 @@ internal fun AlbumPickerScreen(
     val edgeZonePx = with(density) { 68.dp.toPx() }
     val maxAutoScrollSpeed = with(density) { 520.dp.toPx() }
 
+    val rangeAllSelected = remember(orderedIds, chosenOrderMap) {
+        orderedIds.isNotEmpty() && orderedIds.all { it in chosenOrderMap }
+    }
+    val hasSelectionsOutsideRange = remember(chosen, indexById) {
+        chosen.any { it !in indexById }
+    }
+
+    fun applyDateRangeAndSelect(range: AlbumDateRange) {
+        rangeStartEpochDay = range.start.toEpochDay()
+        rangeEndEpochDay = range.end.toEpochDay()
+        albumGrid?.let { source ->
+            selected = applyDateRangeSelection(source.photoIdsInRange(range), chosen, select = true)
+        }
+        showDateRangeSheet = false
+        showDateRangePicker = false
+        scope.launch { gridState.scrollToItem(0) }
+    }
+
+    fun clearDateRange() {
+        rangeStartEpochDay = null
+        rangeEndEpochDay = null
+        showDateRangeSheet = false
+        showDateRangePicker = false
+        scope.launch { gridState.scrollToItem(0) }
+    }
+
+    fun openDateRangeSelector() {
+        val currentGrid = albumGrid ?: return
+        if (currentGrid.dateBounds == null) return
+        if (currentGrid.consecutiveDateClusters.isNotEmpty() || activeDateRange != null) {
+            showDateRangeSheet = true
+        } else {
+            showDateRangePicker = true
+        }
+    }
+
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
@@ -322,7 +381,7 @@ internal fun AlbumPickerScreen(
                 actions = {
                     TextButton(
                         onClick = {
-                            val byId = images.orEmpty().associateBy { it.id }
+                            val byId = catalog?.byId ?: return@TextButton
                             onConfirm(chosen.mapNotNull { byId[it]?.uri })
                         },
                         enabled = chosen.isNotEmpty(),
@@ -340,7 +399,7 @@ internal fun AlbumPickerScreen(
     ) { insets ->
         Column(Modifier.padding(insets).fillMaxSize()) {
             if (access == LibraryAccess.None) {
-                PermissionRequest(
+                AlbumPermissionRequest(
                     denied = denied,
                     onGrant = requestAccess,
                     onOpenSettings = openSettings,
@@ -348,177 +407,198 @@ internal fun AlbumPickerScreen(
                 )
                 return@Column
             }
-            if (access == LibraryAccess.Partial) {
-                AccessNotice(stringResource(R.string.album_partial), stringResource(R.string.album_partial_action), requestAccess)
+            val showNotices = access == LibraryAccess.Partial || !locationGranted
+            val accessNotices: @Composable () -> Unit = {
+                if (access == LibraryAccess.Partial) {
+                    AccessNotice(stringResource(R.string.album_partial), stringResource(R.string.album_partial_action), requestAccess)
+                }
+                if (!locationGranted) {
+                    AccessNotice(
+                        stringResource(R.string.album_location_missing),
+                        stringResource(R.string.album_location_action),
+                        if (requested) openSettings else requestAccess,
+                    )
+                }
             }
-            if (!locationGranted) {
-                AccessNotice(
-                    stringResource(R.string.album_location_missing),
-                    stringResource(R.string.album_location_action),
-                    if (requested) openSettings else requestAccess,
-                )
-            }
-            val list = filteredImages
             when {
-                list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                albumGrid == null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Text(stringResource(R.string.album_loading), modifier = Modifier.padding(top = 12.dp))
                     }
                 }
-                images.orEmpty().isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.album_empty), textAlign = TextAlign.Center)
-                }
-                list.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.album_folder_empty), textAlign = TextAlign.Center)
+                albumGrid!!.days.isEmpty() -> Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    accessNotices()
+                    Text(
+                        stringResource(if (albums.isEmpty()) R.string.album_empty else R.string.album_folder_empty),
+                        modifier = Modifier.padding(24.dp),
+                        textAlign = TextAlign.Center,
+                    )
                 }
                 else -> {
-                    // Compact status & slide-select discoverability bar.
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = if (chosen.isEmpty()) {
-                                stringResource(R.string.album_drag_select_hint)
-                            } else {
-                                stringResource(R.string.album_selected, chosen.size)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (chosen.isNotEmpty()) {
-                            TextButton(
-                                onClick = { selected = emptyList() },
+                    AlbumSelectionBar(
+                        activeDateRange = activeDateRange,
+                        canPickDateRange = albumGrid?.dateBounds != null,
+                        selectedCount = chosen.size,
+                        visiblePhotoCount = orderedIds.size,
+                        rangeAllSelected = rangeAllSelected,
+                        hasSelectionsOutsideRange = hasSelectionsOutsideRange,
+                        dates = dates,
+                        onOpenDateRange = ::openDateRangeSelector,
+                        onClearDateRange = ::clearDateRange,
+                        onToggleRangeSelection = {
+                            selected = applyDateRangeSelection(orderedIds, chosen, select = !rangeAllSelected)
+                        },
+                        onClearAllSelection = { selected = emptyList() },
+                    )
+
+                    if (dayGroups.isEmpty()) {
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            accessNotices()
+                            Text(
+                                stringResource(R.string.album_date_range_empty),
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                                textAlign = TextAlign.Center,
+                            )
+                            OutlinedButton(
+                                onClick = ::clearDateRange,
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) {
-                                Text(stringResource(R.string.photo_deselect_all))
+                                Text(stringResource(R.string.album_date_range_clear))
                             }
                         }
-                    }
-
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Adaptive(minSize = 88.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .pointerInput(gridState, edgeZonePx) {
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { startOffset ->
-                                        val hitId = findPhotoIdAtPointer(gridState, startOffset) ?: return@detectDragGesturesAfterLongPress
-                                        val anchorIdx = latestIndexById[hitId] ?: return@detectDragGesturesAfterLongPress
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        val snapshot = latestChosen
-                                        val shouldSelect = hitId !in snapshot
-                                        dragInitialSelection = snapshot
-                                        dragAnchorIndex = anchorIdx
-                                        dragLastIndex = -1
-                                        dragSelectMode = shouldSelect
-                                        dragPointerPos = startOffset
-                                        autoScrollSpeedPxPerSec = 0f
-                                        dragActive = true
-                                        updateDragToIndex(anchorIdx)
-                                    },
-                                    onDrag = { change, _ ->
-                                        if (!dragActive) return@detectDragGesturesAfterLongPress
-                                        change.consume()
-                                        val pos = change.position
-                                        dragPointerPos = pos
-                                        val viewportHeight = gridState.layoutInfo.viewportSize.height.toFloat()
-                                        autoScrollSpeedPxPerSec = when {
-                                            viewportHeight <= 0f -> 0f
-                                            pos.y < edgeZonePx -> {
-                                                val factor = ((edgeZonePx - pos.y) / edgeZonePx).coerceIn(0f, 1f)
-                                                -maxAutoScrollSpeed * factor
+                    } else {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Adaptive(minSize = 88.dp),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .pointerInput(gridState, edgeZonePx) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { startOffset ->
+                                            val hitId = findPhotoIdAtPointer(gridState, startOffset, allowNearest = false) ?: return@detectDragGesturesAfterLongPress
+                                            val anchorIdx = latestIndexById[hitId] ?: return@detectDragGesturesAfterLongPress
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val snapshot = latestChosen
+                                            val shouldSelect = hitId !in snapshot
+                                            dragInitialSelection = snapshot
+                                            dragAnchorIndex = anchorIdx
+                                            dragLastIndex = -1
+                                            dragSelectMode = shouldSelect
+                                            dragPointerPos = startOffset
+                                            autoScrollSpeedPxPerSec = 0f
+                                            dragActive = true
+                                            updateDragToIndex(anchorIdx)
+                                        },
+                                        onDrag = { change, _ ->
+                                            if (!dragActive) return@detectDragGesturesAfterLongPress
+                                            change.consume()
+                                            val pos = change.position
+                                            dragPointerPos = pos
+                                            val viewportHeight = gridState.layoutInfo.viewportSize.height.toFloat()
+                                            autoScrollSpeedPxPerSec = when {
+                                                viewportHeight <= 0f -> 0f
+                                                pos.y < edgeZonePx -> {
+                                                    val factor = ((edgeZonePx - pos.y) / edgeZonePx).coerceIn(0f, 1f)
+                                                    -maxAutoScrollSpeed * factor
+                                                }
+                                                pos.y > viewportHeight - edgeZonePx -> {
+                                                    val factor = ((pos.y - (viewportHeight - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f)
+                                                    maxAutoScrollSpeed * factor
+                                                }
+                                                else -> 0f
                                             }
-                                            pos.y > viewportHeight - edgeZonePx -> {
-                                                val factor = ((pos.y - (viewportHeight - edgeZonePx)) / edgeZonePx).coerceIn(0f, 1f)
-                                                maxAutoScrollSpeed * factor
-                                            }
-                                            else -> 0f
-                                        }
-                                        val hitId = findPhotoIdAtPointer(gridState, pos)
-                                        val hitIdx = hitId?.let { latestIndexById[it] }
-                                        if (hitIdx != null) updateDragToIndex(hitIdx)
-                                    },
-                                    onDragEnd = {
-                                        dragActive = false
-                                        lastDragEndUptimeMs = SystemClock.uptimeMillis()
-                                        autoScrollSpeedPxPerSec = 0f
-                                        dragAnchorIndex = -1
-                                        dragLastIndex = -1
-                                    },
-                                    onDragCancel = {
-                                        dragActive = false
-                                        lastDragEndUptimeMs = SystemClock.uptimeMillis()
-                                        autoScrollSpeedPxPerSec = 0f
-                                        dragAnchorIndex = -1
-                                        dragLastIndex = -1
-                                    },
-                                )
-                            },
-                    ) {
-                        dayGroups.forEachIndexed { groupIndex, group ->
-                            val dayIds = group.images.map { it.id }
-                            val dayAllSelected = dayIds.isNotEmpty() && dayIds.all { it in chosenOrderMap }
-                            item(
-                                key = "day-${group.date?.toString() ?: "unknown"}",
-                                span = { GridItemSpan(maxLineSpan) },
-                                contentType = "gallery_day_header",
-                            ) {
-                                GalleryDayHeader(
-                                    title = group.date?.let { dates.galleryHeading(it, today) }
-                                        ?: stringResource(R.string.album_date_unknown),
-                                    count = group.images.size,
-                                    allSelected = dayAllSelected,
-                                    topPadding = if (groupIndex == 0) 6.dp else 18.dp,
-                                    onToggleAll = {
-                                        if (dayAllSelected) {
-                                            val removeSet = dayIds.toHashSet()
-                                            selected = chosen.filterNot { it in removeSet }
-                                        } else {
-                                            val res = applyDragSelectionRange(
-                                                orderedIds = dayIds,
-                                                initialSelection = chosen,
-                                                anchorIndex = 0,
-                                                currentIndex = dayIds.lastIndex,
-                                                selectMode = true,
-                                            )
-                                            selected = res.selectedIds
-                                        }
-                                    },
-                                )
+                                            val hitId = findPhotoIdAtPointer(gridState, pos)
+                                            val hitIdx = hitId?.let { latestIndexById[it] }
+                                            if (hitIdx != null) updateDragToIndex(hitIdx)
+                                        },
+                                        onDragEnd = {
+                                            dragActive = false
+                                            lastDragEndUptimeMs = SystemClock.uptimeMillis()
+                                            autoScrollSpeedPxPerSec = 0f
+                                            dragAnchorIndex = -1
+                                            dragLastIndex = -1
+                                        },
+                                        onDragCancel = {
+                                            dragActive = false
+                                            lastDragEndUptimeMs = SystemClock.uptimeMillis()
+                                            autoScrollSpeedPxPerSec = 0f
+                                            dragAnchorIndex = -1
+                                            dragLastIndex = -1
+                                        },
+                                    )
+                                },
+                        ) {
+                            if (showNotices) {
+                                item(key = "access", span = { GridItemSpan(maxLineSpan) }) {
+                                    Column { accessNotices() }
+                                }
                             }
-                            items(
-                                items = group.images,
-                                key = { it.id },
-                                contentType = { "gallery_photo_tile" },
-                            ) { image ->
-                                val orderNumber = chosenOrderMap[image.id]
-                                AlbumCell(
-                                    image = image,
-                                    selectionOrder = orderNumber,
-                                    dates = dates,
-                                    onToggle = {
-                                        if (dragActive || SystemClock.uptimeMillis() - lastDragEndUptimeMs < 120L) {
-                                            return@AlbumCell
-                                        }
-                                        selected = if (orderNumber != null) {
-                                            chosen - image.id
-                                        } else {
-                                            chosen + image.id
-                                        }
-                                    },
-                                )
+                            dayGroups.forEachIndexed { groupIndex, group ->
+                                item(
+                                    key = "day-${group.date?.toString() ?: "unknown"}",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                    contentType = "gallery_day_header",
+                                ) {
+                                    val dayAllSelected = chosenOrderMap.isNotEmpty() && group.images.all { it.id in chosenOrderMap }
+                                    GalleryDayHeader(
+                                        title = group.date?.let { dates.galleryHeading(it, today) }
+                                            ?: stringResource(R.string.album_date_unknown),
+                                        count = group.images.size,
+                                        allSelected = dayAllSelected,
+                                        topPadding = if (groupIndex == 0) 6.dp else 18.dp,
+                                        onToggleAll = {
+                                            val dayIds = group.images.map { it.id }
+                                            if (dayAllSelected) {
+                                                val removeSet = dayIds.toHashSet()
+                                                selected = chosen.filterNot { it in removeSet }
+                                            } else {
+                                                val res = applyDragSelectionRange(
+                                                    orderedIds = dayIds,
+                                                    initialSelection = chosen,
+                                                    anchorIndex = 0,
+                                                    currentIndex = dayIds.lastIndex,
+                                                    selectMode = true,
+                                                )
+                                                selected = res.selectedIds
+                                            }
+                                        },
+                                    )
+                                }
+                                items(
+                                    items = group.images,
+                                    key = { it.id },
+                                    contentType = { "gallery_photo_tile" },
+                                ) { image ->
+                                    val orderNumber = chosenOrderMap[image.id]
+                                    AlbumCell(
+                                        image = image,
+                                        selectionOrder = orderNumber,
+                                        dates = dates,
+                                        onToggle = {
+                                            if (dragActive || SystemClock.uptimeMillis() - lastDragEndUptimeMs < 120L) {
+                                                return@AlbumCell
+                                            }
+                                            selected = if (orderNumber != null) {
+                                                chosen - image.id
+                                            } else {
+                                                chosen + image.id
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -547,13 +627,390 @@ internal fun AlbumPickerScreen(
             )
         }
     }
+
+    if (showDateRangeSheet) {
+        val currentGrid = albumGrid
+        if (currentGrid != null) {
+            ModalBottomSheet(
+                onDismissRequest = { showDateRangeSheet = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ) {
+                AlbumDateRangeSheetContent(
+                    clusters = currentGrid.consecutiveDateClusters,
+                    activeDateRange = activeDateRange,
+                    dates = dates,
+                    onSelectCluster = { cluster -> applyDateRangeAndSelect(cluster.range) },
+                    onOpenCustomPicker = {
+                        showDateRangeSheet = false
+                        showDateRangePicker = true
+                    },
+                    onClearDateRange = ::clearDateRange,
+                    onClose = { showDateRangeSheet = false },
+                )
+            }
+        }
+    }
+
+    if (showDateRangePicker) {
+        val currentGrid = albumGrid
+        val bounds = currentGrid?.dateBounds
+        if (currentGrid != null && bounds != null) {
+            AlbumDateRangePickerDialog(
+                dateBounds = bounds,
+                activeDateRange = activeDateRange,
+                today = today,
+                dates = dates,
+                countInRange = currentGrid::countInRange,
+                onConfirm = ::applyDateRangeAndSelect,
+                onDismiss = { showDateRangePicker = false },
+            )
+        }
+    }
+}
+
+private const val MILLIS_PER_DAY = 86_400_000L
+
+@Composable
+internal fun AlbumSelectionBar(
+    activeDateRange: AlbumDateRange?,
+    canPickDateRange: Boolean,
+    selectedCount: Int,
+    visiblePhotoCount: Int,
+    rangeAllSelected: Boolean,
+    hasSelectionsOutsideRange: Boolean,
+    dates: JournalDates,
+    onOpenDateRange: () -> Unit,
+    onClearDateRange: () -> Unit,
+    onToggleRangeSelection: () -> Unit,
+    onClearAllSelection: () -> Unit,
+) {
+    val context = LocalContext.current
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (activeDateRange == null) {
+            FilterChip(
+                selected = false,
+                enabled = canPickDateRange,
+                onClick = onOpenDateRange,
+                modifier = Modifier.heightIn(min = 48.dp),
+                leadingIcon = {
+                    Icon(
+                        painterResource(R.drawable.ic_calendar),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                label = { Text(stringResource(R.string.album_date_range_button)) },
+            )
+            Text(
+                text = if (selectedCount == 0) {
+                    stringResource(R.string.album_drag_select_hint)
+                } else {
+                    stringResource(R.string.album_selected, selectedCount)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (selectedCount > 0) {
+                TextButton(
+                    onClick = onClearAllSelection,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.photo_deselect_all))
+                }
+            }
+        } else {
+            val rangeText = dates.range(activeDateRange.start, activeDateRange.end)
+                ?: activeDateRange.start.toString()
+            FilterChip(
+                selected = true,
+                onClick = onOpenDateRange,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics {
+                        contentDescription = context.getString(R.string.album_date_range_change_description, rangeText)
+                    },
+                leadingIcon = {
+                    Icon(
+                        painterResource(R.drawable.ic_calendar),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                label = {
+                    Text(
+                        text = rangeText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            )
+            IconButton(onClick = onClearDateRange) {
+                Icon(
+                    painterResource(R.drawable.ic_close),
+                    contentDescription = stringResource(R.string.album_date_range_clear),
+                )
+            }
+            if (visiblePhotoCount > 0) {
+                TextButton(
+                    onClick = onToggleRangeSelection,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        stringResource(
+                            if (rangeAllSelected) R.string.album_date_range_deselect_all
+                            else R.string.album_date_range_select_all,
+                        ),
+                    )
+                }
+            }
+            Text(
+                text = if (selectedCount == 0) {
+                    stringResource(R.string.album_drag_select_hint)
+                } else {
+                    stringResource(R.string.album_selected, selectedCount)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (selectedCount > 0 && hasSelectionsOutsideRange) {
+                TextButton(
+                    onClick = onClearAllSelection,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.photo_deselect_all))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AlbumDateRangeSheetContent(
+    clusters: List<DateClusterSuggestion>,
+    activeDateRange: AlbumDateRange?,
+    dates: JournalDates,
+    onSelectCluster: (DateClusterSuggestion) -> Unit,
+    onOpenCustomPicker: () -> Unit,
+    onClearDateRange: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(bottom = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.album_date_range_sheet_title),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            IconButton(onClick = onClose) {
+                Icon(
+                    painterResource(R.drawable.ic_close),
+                    contentDescription = stringResource(R.string.album_date_range_close),
+                )
+            }
+        }
+        HorizontalDivider()
+        if (clusters.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.album_date_range_consecutive_heading),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp)
+                    .semantics { heading() },
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                items(
+                    items = clusters,
+                    key = { "${it.range.start}_${it.range.end}" },
+                ) { cluster ->
+                    val isCurrent = activeDateRange == cluster.range
+                    val rangeLabel = dates.range(cluster.range.start, cluster.range.end)
+                        ?: cluster.range.start.toString()
+                    val daysLabel = pluralStringResource(
+                        R.plurals.album_date_range_cluster_days,
+                        cluster.activeDays,
+                        cluster.activeDays,
+                    )
+                    val photosLabel = pluralStringResource(
+                        R.plurals.photo_day_count,
+                        cluster.photoCount,
+                        cluster.photoCount,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable { onSelectCluster(cluster) }
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = rangeLabel,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                            )
+                            Text(
+                                text = stringResource(R.string.album_date_range_cluster_summary, daysLabel, photosLabel),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            painterResource(if (isCurrent) R.drawable.ic_check else R.drawable.ic_home_chevron),
+                            contentDescription = null,
+                            tint = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = onOpenCustomPicker,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_calendar),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.album_date_range_custom),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            if (activeDateRange != null) {
+                TextButton(
+                    onClick = onClearDateRange,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.album_date_range_clear))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AlbumDateRangePickerDialog(
+    dateBounds: AlbumDateRange,
+    activeDateRange: AlbumDateRange?,
+    today: LocalDate,
+    dates: JournalDates,
+    countInRange: (AlbumDateRange) -> Int,
+    onConfirm: (AlbumDateRange) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val state = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = activeDateRange?.start?.toEpochDay()?.times(MILLIS_PER_DAY),
+        initialSelectedEndDateMillis = activeDateRange?.end?.toEpochDay()?.times(MILLIS_PER_DAY),
+        initialDisplayedMonthMillis = (activeDateRange?.start ?: dateBounds.end).toEpochDay() * MILLIS_PER_DAY,
+        yearRange = dateBounds.start.year..maxOf(dateBounds.end.year, today.year),
+        initialDisplayMode = if (LocalDensity.current.fontScale > 1.3f) DisplayMode.Input else DisplayMode.Picker,
+    )
+    val pendingRange = remember(state.selectedStartDateMillis, state.selectedEndDateMillis) {
+        val startMillis = state.selectedStartDateMillis ?: return@remember null
+        val start = LocalDate.ofEpochDay(Math.floorDiv(startMillis, MILLIS_PER_DAY))
+        val end = state.selectedEndDateMillis?.let { LocalDate.ofEpochDay(Math.floorDiv(it, MILLIS_PER_DAY)) } ?: start
+        AlbumDateRange.of(start, end)
+    }
+    val matchedCount = remember(pendingRange, countInRange) {
+        pendingRange?.let(countInRange) ?: 0
+    }
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                enabled = pendingRange != null && matchedCount > 0,
+                onClick = { pendingRange?.let(onConfirm) },
+            ) {
+                Text(
+                    if (matchedCount > 0) stringResource(R.string.album_date_range_select_count, matchedCount)
+                    else stringResource(R.string.album_date_range_confirm),
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    ) {
+        DateRangePicker(
+            state = state,
+            title = null,
+            headline = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val rangeLabel = pendingRange?.let { dates.range(it.start, it.end) }
+                        ?: stringResource(R.string.album_date_range_prompt)
+                    Text(
+                        text = rangeLabel,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (pendingRange != null) {
+                        val matchLabel = if (matchedCount > 0) {
+                            pluralStringResource(R.plurals.photo_day_count, matchedCount, matchedCount)
+                        } else {
+                            stringResource(R.string.album_date_range_no_match)
+                        }
+                        Text(
+                            text = matchLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (matchedCount > 0) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                        )
+                    }
+                }
+            },
+        )
+    }
 }
 
 /**
  * Finds the photo ID (Long key) directly under [pointer], falling back to the nearest photo tile
  * when the pointer sweeps across inter-tile gaps or day headers so cross-day drag-select stays fluid.
  */
-private fun findPhotoIdAtPointer(gridState: LazyGridState, pointer: Offset): Long? {
+private fun findPhotoIdAtPointer(gridState: LazyGridState, pointer: Offset, allowNearest: Boolean = true): Long? {
     val photoItems = gridState.layoutInfo.visibleItemsInfo.filter { it.key is Long }
     if (photoItems.isEmpty()) return null
     val exact = photoItems.firstOrNull { item ->
@@ -564,6 +1021,7 @@ private fun findPhotoIdAtPointer(gridState: LazyGridState, pointer: Offset): Lon
         pointer.x in left..right && pointer.y in top..bottom
     }
     if (exact != null) return exact.key as Long
+    if (!allowNearest) return null
 
     // Nearest tile by clamped box distance when sliding across a 2dp gap or a day section header.
     val nearest = photoItems.minByOrNull { item ->
@@ -709,37 +1167,34 @@ private fun AlbumFolderSheetContent(
 }
 
 @Composable
-private fun PermissionRequest(
+internal fun AlbumPermissionRequest(
     denied: Boolean,
     onGrant: () -> Unit,
     onOpenSettings: () -> Unit,
     onUseSystemPicker: () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(stringResource(R.string.album_permission_title), style = MaterialTheme.typography.titleLarge)
+    JournalEmptyState(
+        icon = R.drawable.ic_photo,
+        title = R.string.album_permission_title,
+        description = stringResource(R.string.album_permission_description),
+        hasFloatingButton = false,
+    ) {
+        if (denied) {
             Text(
-                stringResource(R.string.album_permission_description),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                stringResource(R.string.album_permission_denied),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
             )
-            if (denied) {
-                Text(
-                    stringResource(R.string.album_permission_denied),
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            Button(onClick = onGrant, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.album_permission_grant))
-            }
-            OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.album_permission_settings))
-            }
-            TextButton(onClick = onUseSystemPicker) { Text(stringResource(R.string.album_use_system_picker)) }
+        }
+        Button(onClick = onGrant, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.album_permission_grant), textAlign = TextAlign.Center)
+        }
+        OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.album_permission_settings), textAlign = TextAlign.Center)
+        }
+        TextButton(onClick = onUseSystemPicker) {
+            Text(stringResource(R.string.album_use_system_picker), textAlign = TextAlign.Center)
         }
     }
 }
@@ -750,11 +1205,12 @@ private fun AccessNotice(message: String, action: String, onAction: () -> Unit) 
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(message, style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = onAction) { Text(action) }
         }
     }

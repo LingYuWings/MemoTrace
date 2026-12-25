@@ -1,4 +1,5 @@
 <resources>
+    <string name="amap_empty_title">还没有足迹</string>
     <string name="amap_empty_points">带有拍摄地点的照片会显示在地图上。</string>
     <string name="amap_open_timeline">返回时间线</string>
     <string name="amap_loading_map">正在加载高德地图</string>
@@ -57,8 +58,9 @@
     <string name="place_groups_empty_title">还没有地点组</string>
     <string name="place_groups_empty_description">带有拍摄地点的照片会自动按 150 米范围合并为地点组，你可以在这里浏览和命名。</string>
     <plurals name="place_groups_unlocated_hint">
-        <item quantity="other">另有 %1$d 张照片缺少地点，前往时间线补填后会自动归入地点组。</item>
+        <item quantity="other">%1$d 张照片缺少地点。在时间线中补上地点后，就能在这里看到它们。</item>
     </plurals>
+    <string name="place_group_edit_named">编辑「%1$s」</string>
     <string name="place_group_rename">编辑</string>
     <string name="place_group_rename_dialog_title">编辑地点组</string>
     <string name="place_group_rename_label">地点名称</string>

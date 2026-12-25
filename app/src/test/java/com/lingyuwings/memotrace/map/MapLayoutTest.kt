@@ -1,13 +1,18 @@
 package com.lingyuwings.memotrace.map
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.ViewGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -15,6 +20,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.descendants
+import com.lingyuwings.memotrace.photo.PENDING_THUMBNAIL
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.renderCompactUi
 import com.lingyuwings.memotrace.ui.formatRouteDistance
@@ -159,6 +165,74 @@ class MapLayoutTest {
             assertTrue(nodes().any { it.hasText("备注2") })
             click(R.string.map_playback_stop)
             assertTrue(nodes().none { it.config.contains(SemanticsActions.SetProgress) })
+        }
+    }
+
+    @Test fun arrivalKeepsMapHeightStableWhenTheDistanceCaptionDisappears() {
+        verifyStableMapHeight(1f)
+        verifyStableMapHeight(2f)
+    }
+
+    private fun verifyStableMapHeight(fontScale: Float) {
+        val segment = PhotoSegment(1, Wgs84(0.0, 0.0), 2, Wgs84(0.0, 2.0), 0.0)
+        val leg = PlaybackLeg(segment, listOf(RoutePoint(0.0, 0.0), RoutePoint(0.0, 2.0)), "A", "B")
+        val back = PlaybackLeg(PhotoSegment(2, segment.to, 1, segment.from, 0.0), leg.points.reversed(), "B", "A")
+        val schedule = buildPlaybackSchedule(listOf(leg, back))
+        val photo = TripPhoto(
+            1, "sample", "sample", PENDING_THUMBNAIL, 1L, "2026-01-01 00:00:00", null, null,
+            0.0, 0.0, id = 1L,
+        )
+        val travel = checkNotNull(samplePlaybackFrame(schedule, 150L))
+        val arrival = checkNotNull(samplePlaybackFrame(schedule, schedule.entries.first().travelDurationMs))
+        renderCompactUi(ThemeMode.Light, {
+            Column {
+                for (frame in listOf(travel, arrival)) {
+                    Box(Modifier.testTag("hud")) {
+                        PlaybackHudBar(frame, true, 1f, null, photo, {}, {}, {}, {}, {})
+                    }
+                }
+            }
+        }, fontScale = fontScale) { _, nodes ->
+            val bars = nodes.filter { it.config.getOrNull(SemanticsProperties.TestTag) == "hud" }
+            assertEquals(2, bars.size)
+            assertEquals(bars[0].boundsInRoot.height, bars[1].boundsInRoot.height, 0.1f)
+        }
+    }
+
+    @Test fun movingHeadStaysOnTheEquatorialTrailDuringContinuousZoom() {
+        val photos = (0L..1L).map { i ->
+            TripPhoto(
+                1, "sample-$i", "sample-$i", PENDING_THUMBNAIL, i, "2026-01-01 00:00:00", null, null,
+                0.0, 3.0 * i, id = i + 1,
+            )
+        }
+        val groups = buildPhotoPlaceGroups(photos)
+        val segment = PhotoSegment(1, groups.first().center, 2, groups.last().center, 0.0)
+        val points = listOf(RoutePoint(0.0, 0.0), RoutePoint(0.0, 3.0))
+        val schedule = buildPlaybackSchedule(listOf(PlaybackLeg(segment, points, "", "")))
+        val elapsed = mutableLongStateOf(-1L)
+        renderCompactUi(ThemeMode.Light, {
+            Box {
+                OsmTrailView(
+                    groups, schedule, false, {}, Modifier.size(320.dp),
+                    playbackFrame = elapsed.longValue.takeIf { it >= 0 }?.let { samplePlaybackFrame(schedule, it) },
+                )
+            }
+        }, fontScale = 1f) { activity, _ ->
+            val host = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+            val bitmap = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val row = IntArray(320)
+            // All vertices, the camera and the head are on the equator, so any scale
+            // must paint the blue playback stroke at the vertical center of the map.
+            for (ms in 0L until schedule.totalDurationMs step 32) {
+                elapsed.longValue = ms
+                advanceUiTime(16)
+                if (ms < 64) continue
+                host.draw(canvas)
+                bitmap.getPixels(row, 0, row.size, 0, 160, row.size, 1)
+                assertTrue("head left the trail at $ms ms", row.count { it == TrailLineStyle.Playback.argb } >= 7)
+            }
         }
     }
 

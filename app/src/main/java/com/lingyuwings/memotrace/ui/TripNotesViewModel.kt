@@ -27,17 +27,26 @@ internal class TripNotesViewModel(application: Application, state: SavedStateHan
 
 internal enum class NotePrompt { DISCARD, DELETE }
 
+internal data class NotePlaceAnchor(
+    val groupKey: String,
+    val latitude: Double,
+    val longitude: Double,
+)
+
 internal data class NotePanel(
     val original: TripNote?,
     val initialDay: LocalDate,
+    val initialPlace: NotePlaceAnchor? = null,
     val day: LocalDate = initialDay,
+    val place: NotePlaceAnchor? = initialPlace,
     val body: String = original?.body.orEmpty(),
     val editing: Boolean = original == null,
     val prompt: NotePrompt? = null,
     val busy: Boolean = false,
     val failed: Boolean = false,
 ) {
-    val changed: Boolean get() = day != initialDay || body != original?.body.orEmpty()
+    val changed: Boolean
+        get() = day != initialDay || place != initialPlace || body != original?.body.orEmpty()
     val canSave: Boolean
         get() = editing && !busy && prompt == null && changed && body.length <= MAX_NOTE_LENGTH && body.isNotBlank()
 }
@@ -50,12 +59,34 @@ internal class NoteEditor(
     var panel by mutableStateOf<NotePanel?>(null)
         private set
 
-    fun create(today: LocalDate = LocalDate.now()) {
-        if (panel == null) panel = NotePanel(null, today)
+    fun create(
+        today: LocalDate = LocalDate.now(),
+        place: NotePlaceAnchor? = null,
+        initialBody: String = "",
+    ) {
+        if (panel == null) {
+            panel = NotePanel(
+                original = null,
+                initialDay = today,
+                initialPlace = place,
+                body = initialBody,
+            )
+        }
     }
 
-    fun open(note: TripNote) {
-        if (panel == null && note.tripId == tripId) panel = NotePanel(note, LocalDate.parse(note.day))
+    fun open(note: TripNote, resolvedPlace: NotePlaceAnchor? = null) {
+        if (panel == null && note.tripId == tripId) {
+            val anchor = resolvedPlace ?: note.placeGroupKey?.let { key ->
+                val lat = note.anchorLatitude ?: return@let null
+                val lon = note.anchorLongitude ?: return@let null
+                NotePlaceAnchor(key, lat, lon)
+            }
+            panel = NotePanel(
+                original = note,
+                initialDay = LocalDate.parse(note.day),
+                initialPlace = anchor,
+            )
+        }
     }
 
     private fun update(change: NotePanel.() -> NotePanel) {
@@ -66,6 +97,7 @@ internal class NoteEditor(
     fun edit() = update { copy(editing = true, failed = false) }
     fun changeBody(value: String) = update { copy(body = value, failed = false) }
     fun changeDay(value: LocalDate) = update { copy(day = value, failed = false) }
+    fun changePlace(value: NotePlaceAnchor?) = update { copy(place = value, failed = false) }
     fun requestDelete() = update { copy(prompt = NotePrompt.DELETE) }
     fun cancelPrompt() = update { copy(prompt = null) }
 
@@ -95,12 +127,33 @@ internal class NoteEditor(
 
     fun save(): Job? {
         val current = panel?.takeIf { it.canSave } ?: return null
-        val note = TripNote(tripId, current.day.toString(), current.body)
+        val place = current.place
+        val note = TripNote(
+            tripId = tripId,
+            day = current.day.toString(),
+            body = current.body,
+            placeGroupKey = place?.groupKey,
+            anchorLatitude = place?.latitude,
+            anchorLongitude = place?.longitude,
+        )
         return write(current) {
             require(note.isValid())
             val original = current.original
-            if (original == null) dao.insert(note)
-            else check(dao.edit(tripId, original.id, note.day, note.body) == 1)
+            if (original == null) {
+                dao.insert(note)
+            } else {
+                check(
+                    dao.edit(
+                        tripId = tripId,
+                        id = original.id,
+                        day = note.day,
+                        body = note.body,
+                        placeGroupKey = note.placeGroupKey,
+                        anchorLatitude = note.anchorLatitude,
+                        anchorLongitude = note.anchorLongitude,
+                    ) == 1,
+                )
+            }
         }
     }
 

@@ -1,4 +1,5 @@
 <resources>
+    <string name="amap_empty_title">No trail yet</string>
     <string name="amap_empty_points">Photos with locations will appear on the map.</string>
     <string name="amap_open_timeline">Back to timeline</string>
     <string name="amap_loading_map">Loading AMap…</string>
@@ -63,6 +64,7 @@
         <item quantity="one">%1$d photo has no location. Add it on the timeline to include it here.</item>
         <item quantity="other">%1$d photos have no location. Add locations on the timeline to include them here.</item>
     </plurals>
+    <string name="place_group_edit_named">Edit %1$s</string>
     <string name="place_group_rename">Edit</string>
     <string name="place_group_rename_dialog_title">Edit place</string>
     <string name="place_group_rename_label">Place name</string>

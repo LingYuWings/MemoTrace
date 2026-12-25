@@ -3,8 +3,15 @@
     <string name="notes_new">写笔记</string>
     <string name="notes_edit">编辑笔记</string>
     <string name="notes_read">旅行笔记</string>
-    <string name="notes_empty">还没有笔记</string>
-    <string name="notes_empty_hint">点「写笔记」记下旅途见闻。没有照片也可以写。</string>
+    <string name="place_day_heading">第 %1$d 天 · %2$s</string>
+    <string name="place_notes_empty_hint">还没有笔记，记录下在这里的见闻吧。</string>
+    <string name="place_unlinked_note_tag">旅行随笔</string>
+    <string name="notes_place_none">未关联地点</string>
+    <string name="notes_choose_place">关联地点</string>
+    <string name="notes_change_place">选择关联地点</string>
+    <string name="place_legacy_note_label">早期地点备注</string>
+    <string name="place_legacy_note_convert">转为地点笔记</string>
+    <string name="place_legacy_note_clear">清除备注</string>
     <string name="notes_body">笔记正文</string>
     <string name="notes_delete">删除笔记</string>
     <string name="notes_delete_title">删除这篇笔记？</string>

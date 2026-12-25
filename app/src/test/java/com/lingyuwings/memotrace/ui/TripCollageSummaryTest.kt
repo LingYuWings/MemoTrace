@@ -9,7 +9,7 @@ import org.junit.Test
 class TripCollageSummaryTest {
     @Test
     fun returnsAllThumbnailsWhenAtOrBelowLimit() {
-        assertEquals(emptyList<String>(), pickCollageThumbnails(emptyList()))
+        assertEquals(emptyList<String>(), pickCollageThumbnails(emptyList<String>()))
         assertEquals(listOf("a.jpg"), pickCollageThumbnails(listOf("a.jpg")))
         assertEquals(
             listOf("a.jpg", "b.jpg", "c.jpg", "d.jpg"),
@@ -21,6 +21,26 @@ class TripCollageSummaryTest {
     fun spreadsThumbnailsEvenlyAcrossLongTrip() {
         val files = (0 until 10).map { "p$it.jpg" }
         assertEquals(listOf("p0.jpg", "p3.jpg", "p6.jpg", "p9.jpg"), pickCollageThumbnails(files, 4))
+    }
+
+    @Test
+    fun usesLocalDateExtremesAndKeepsTheCoverWhenTripsAreInterleaved() {
+        val photos = (0L..9L).flatMap { i ->
+            listOf(
+                TripPhotoPreview(1, i, "a$i", i, "2024-03-01 00:01:00", isCover = i == 7L),
+                TripPhotoPreview(2, i + 10, "b$i", i, "2024-02-29 00:02:00"),
+            )
+        } + listOf(
+            TripPhotoPreview(1, 21, "unknown", null, "2024-01-01"),
+            TripPhotoPreview(1, 22, "invalid", 11, "2024-02-30"),
+            TripPhotoPreview(1, 23, "early", 12, "2024-02-29 23:50:00"),
+        )
+        val summaries = buildTripCardSummaries(photos)
+        assertEquals(
+            TripCardSummary(13, listOf("a7"), LocalDate.of(2024, 2, 29), LocalDate.of(2024, 3, 1)),
+            summaries[1L],
+        )
+        assertEquals(listOf("b0", "b3", "b6", "b9"), summaries[2L]?.collageThumbnails)
     }
 
     @Test

@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -51,8 +50,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.ui.PhotoThumbnail
@@ -83,7 +80,7 @@ internal fun Modifier.mapAnchor(position: Offset, inset: Dp = 0.dp): Modifier = 
 @Composable
 internal fun OsmTrailView(
     groups: List<PhotoPlaceGroup>,
-    lines: List<List<RoutePoint>>,
+    schedule: PlaybackSchedule,
     onlineTilesEnabled: Boolean,
     onGroupClick: (PhotoPlaceGroup) -> Unit,
     modifier: Modifier = Modifier,
@@ -94,6 +91,7 @@ internal fun OsmTrailView(
     focusGroupKey: String? = null,
     onFocusConsumed: () -> Unit = {},
 ) {
+    val lines = schedule.lines
     val density = LocalDensity.current.density
     val tileSizePx = DEFAULT_TILE_SIZE_PX * density.coerceIn(1f, 2.5f)
     val bgColor = MaterialTheme.colorScheme.surfaceContainerLowest
@@ -102,9 +100,6 @@ internal fun OsmTrailView(
     var center by remember { mutableStateOf(groups.firstOrNull()?.center ?: Wgs84(30.25, 120.15)) }
     var zoom by remember { mutableDoubleStateOf(13.0) }
     var cameraInitialized by remember { mutableStateOf(false) }
-    var lastPlaybackElapsedMs by remember { mutableLongStateOf(-1L) }
-    var lastPlaybackNanos by remember { mutableLongStateOf(0L) }
-    var wasPlaybackFinished by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -163,81 +158,41 @@ internal fun OsmTrailView(
             }
         }
 
-        // Frame-rate-independent smooth camera follow with leg-aware zoom during playback,
-        // easing gently back to the full trip overview upon completion.
-        LaunchedEffect(playbackFrame?.elapsedMs, playbackFrame?.finished, playbackFrame == null) {
-            val frame = playbackFrame
-            if (frame == null) {
-                lastPlaybackElapsedMs = -1L
-                lastPlaybackNanos = 0L
-                wasPlaybackFinished = false
-                return@LaunchedEffect
+        val cameraTrack = if (playbackFrame != null) {
+            remember(schedule, overview, widthPx, heightPx, tileSizePx) {
+                PlaybackCameraTrack(schedule, overview.zoom, widthPx, heightPx, tileSizePx)
             }
+        } else null
+        var lastPlaybackMs by remember(cameraTrack) { mutableLongStateOf(-1L) }
+        LaunchedEffect(cameraTrack, playbackFrame?.elapsedMs, playbackFrame?.finished) {
+            val frame = playbackFrame ?: return@LaunchedEffect
+            if (cameraTrack == null) return@LaunchedEffect
             if (frame.finished) {
-                if (!wasPlaybackFinished && groups.isNotEmpty() && widthPx > 1.0 && heightPx > 1.0) {
-                    wasPlaybackFinished = true
-                    lastPlaybackElapsedMs = frame.elapsedMs
-                    lastPlaybackNanos = 0L
-                    val target = overview
-                    if (frame.reducedMotion) {
-                        center = target.center
-                        zoom = target.zoom
-                        return@LaunchedEffect
-                    }
-                    var prevNanos = withFrameNanos { it }
-                    var elapsedSec = 0.0
-                    while (elapsedSec < 0.65) {
-                        val nowNanos = withFrameNanos { it }
-                        val dtSec = ((nowNanos - prevNanos) / 1_000_000_000.0).coerceIn(0.001, 0.05)
-                        prevNanos = nowNanos
-                        elapsedSec += dtSec
-                        val alpha = exponentialDampFactor(6.0, dtSec)
+                lastPlaybackMs = frame.elapsedMs
+                if (!frame.reducedMotion && !frame.seeking) {
+                    val start = center
+                    val startZoom = zoom
+                    val durationNanos = PLAYBACK_OVERVIEW_DURATION_MS * 1_000_000.0
+                    val startNanos = withFrameNanos { it }
+                    var progress = 0.0
+                    while (progress < 1.0) {
+                        progress = (withFrameNanos { it } - startNanos) / durationNanos
+                        val t = smoothCameraProgress(progress)
                         center = Wgs84(
-                            latitude = center.latitude + (target.center.latitude - center.latitude) * alpha,
-                            longitude = interpolateLongitude(center.longitude, target.center.longitude, alpha),
+                            start.latitude + (overview.center.latitude - start.latitude) * t,
+                            interpolateLongitude(start.longitude, overview.center.longitude, t),
                         )
-                        zoom += (target.zoom - zoom) * alpha
+                        zoom = startZoom + (overview.zoom - startZoom) * t
                     }
-                    center = target.center
-                    zoom = target.zoom
                 }
+                center = overview.center
+                zoom = overview.zoom
                 return@LaunchedEffect
             }
-
-            wasPlaybackFinished = false
-            if (frame.elapsedMs == lastPlaybackElapsedMs) return@LaunchedEffect
-            val head = frame.headPoint ?: return@LaunchedEffect
-            val nowNanos = System.nanoTime()
-            val dtSec = if (lastPlaybackNanos == 0L || nowNanos - lastPlaybackNanos > 200_000_000L) {
-                0.016
-            } else {
-                ((nowNanos - lastPlaybackNanos) / 1_000_000_000.0).coerceIn(0.001, 0.05)
-            }
-            lastPlaybackNanos = nowNanos
-            val seek = frame.isSeekFrom(lastPlaybackElapsedMs)
-            lastPlaybackElapsedMs = frame.elapsedMs
-
-            val targetZoom = playbackTargetZoomForLeg(
-                legDistanceMeters = frame.legDistanceMeters,
-                tripOverviewZoom = overview.zoom,
-                latitude = head.latitude,
-                viewportWidthPx = widthPx,
-                tileSizePx = tileSizePx,
+            val next = cameraTrack.follow(
+                frame, lastPlaybackMs, PlaybackCameraState(center.latitude, center.longitude, zoom),
             )
-            if (seek) {
-                center = Wgs84(head.latitude, head.longitude)
-                zoom = targetZoom
-                return@LaunchedEffect
-            }
-            val next = stepPlaybackCamera(
-                current = PlaybackCameraState(center.latitude, center.longitude, zoom),
-                head = head,
-                legMidpoint = frame.legMidpoint,
-                targetZoom = targetZoom,
-                dtSec = dtSec,
-                viewportWidthPx = widthPx,
-                tileSizePx = tileSizePx,
-            )
+            lastPlaybackMs = frame.elapsedMs
             center = Wgs84(next.latitude, next.longitude)
             zoom = next.zoom.coerceIn(OSM_MIN_ZOOM, OSM_MAX_ZOOM)
         }
@@ -248,14 +203,16 @@ internal fun OsmTrailView(
         val topLeftY = centerWorld.y - heightPx / 2.0
         val worldSize = tileSizePx * 2.0.pow(zoom)
 
-        fun toScreen(point: Wgs84): Offset {
-            val world = wgs84ToWorldPixel(point, zoom, tileSizePx)
-            var dx = world.x - centerWorld.x
+        // The camera can advance between composition and Canvas.draw. Project every layer
+        // with this frame's world size rather than reading mutable zoom again during drawing.
+        fun project(unit: WorldPixel): Offset {
+            var dx = unit.x * worldSize - centerWorld.x
             if (dx > worldSize / 2.0) dx -= worldSize
             if (dx < -worldSize / 2.0) dx += worldSize
-            val dy = world.y - centerWorld.y
-            return Offset((widthPx / 2.0 + dx).toFloat(), (heightPx / 2.0 + dy).toFloat())
+            return Offset((widthPx / 2.0 + dx).toFloat(), (unit.y * worldSize - topLeftY).toFloat())
         }
+
+        fun toScreen(point: Wgs84) = project(wgs84ToWorldPixel(point, 0.0, 1.0))
 
         val tileZoom = floor(zoom).toInt().coerceIn(OSM_MIN_ZOOM.toInt(), OSM_MAX_ZOOM.toInt())
         val tileCount = 1 shl tileZoom
@@ -292,6 +249,9 @@ internal fun OsmTrailView(
             }
         }
 
+        val playbackHead = playbackFrame?.headPoint?.let { toScreen(Wgs84(it.latitude, it.longitude)) }
+        val activeColor = Color(TrailLineStyle.Playback.argb)
+
         // Base map canvas: grid, tiles, smooth curved trail arcs, and playback animation.
         Canvas(
             modifier = Modifier
@@ -322,39 +282,10 @@ internal fun OsmTrailView(
             @Suppress("UNUSED_EXPRESSION")
             tileVersion
 
-            // Subtle coordinate grid background (always visible while tiles load or when offline).
-            val step = (64f * density).coerceAtLeast(48f)
-            val startX = (-(topLeftX % step)).toFloat()
-            val startY = (-(topLeftY % step)).toFloat()
-            var gx = startX
-            while (gx < size.width) {
-                drawLine(gridColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
-                gx += step
-            }
-            var gy = startY
-            while (gy < size.height) {
-                drawLine(gridColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
-                gy += step
-            }
-
-            // Draw cached/loaded raster tiles for the active tile source.
-            if (onlineTilesEnabled) {
-                val dstSize = IntSize(drawnTilePx.roundToInt() + 1, drawnTilePx.roundToInt() + 1)
-                for (tx in minTileX..maxTileX) {
-                    val wrappedX = ((tx % tileCount) + tileCount) % tileCount
-                    val screenX = (tx * drawnTilePx - topLeftX).roundToInt()
-                    for (ty in minTileY..maxTileY) {
-                        val bitmap = osmTileMemoryCache.get(TileKey(activeSourceId, tileZoom, wrappedX, ty)) ?: continue
-                        val screenY = (ty * drawnTilePx - topLeftY).roundToInt()
-                        drawImage(
-                            image = bitmap.asImageBitmap(),
-                            dstOffset = IntOffset(screenX, screenY),
-                            dstSize = dstSize,
-                            colorFilter = tileFilter,
-                        )
-                    }
-                }
-            }
+            drawMapBackdrop(
+                topLeftX, topLeftY, tileZoom, tileScale, drawnTilePx, gridColor,
+                if (onlineTilesEnabled) activeSourceId else null, tileFilter,
+            )
 
             fun drawTrail(
                 completed: Int,
@@ -366,28 +297,25 @@ internal fun OsmTrailView(
             ) {
                 val path = Path()
                 var lastX = Float.NaN
-                fun append(x: Float, y: Float, start: Boolean) {
-                    if (start || kotlin.math.abs(x - lastX) > worldSize / 2.0) {
+                fun append(point: Offset, start: Boolean) {
+                    if (start || kotlin.math.abs(point.x - lastX) > worldSize / 2.0) {
                         // Never draw across the viewport when the far edge of the world wraps.
-                        path.moveTo(x, y)
+                        path.moveTo(point.x, point.y)
                     } else {
-                        path.lineTo(x, y)
+                        path.lineTo(point.x, point.y)
                     }
-                    lastX = x
+                    lastX = point.x
                 }
                 for (index in 0 until completed) {
                     val line = worldLines[index]
-                    for (i in line.indices) {
-                        val vertex = line[i]
-                        var dx = vertex.x * worldSize - centerWorld.x
-                        if (dx > worldSize / 2.0) dx -= worldSize
-                        if (dx < -worldSize / 2.0) dx += worldSize
-                        append((widthPx / 2.0 + dx).toFloat(), (vertex.y * worldSize - topLeftY).toFloat(), i == 0)
-                    }
+                    for (i in line.indices) append(project(line[i]), i == 0)
                 }
-                active.forEachIndexed { i, point ->
-                    val screen = toScreen(Wgs84(point.latitude, point.longitude))
-                    append(screen.x, screen.y, i == 0)
+                if (active.isNotEmpty() && playbackHead != null) {
+                    // A measured prefix only interpolates its last vertex. All earlier
+                    // points already have exact projections shared with the base trail.
+                    val line = worldLines[completed]
+                    for (i in 0 until active.lastIndex) append(project(line[i]), i == 0)
+                    append(playbackHead, active.size == 1)
                 }
                 drawPath(path, casingColor, style = Stroke(width = casingWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 drawPath(path, strokeColor, style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -403,7 +331,6 @@ internal fun OsmTrailView(
                 casingWidth = 6.2f * density,
             )
             if (playbackFrame != null) {
-                val activeColor = Color(TrailLineStyle.Playback.argb)
                 drawTrail(
                     completed = playbackFrame.completedLines.size,
                     active = playbackFrame.activeLine,
@@ -412,12 +339,6 @@ internal fun OsmTrailView(
                     strokeWidth = 4.6f * density,
                     casingWidth = 7.4f * density,
                 )
-                playbackFrame.headPoint?.let { head ->
-                    val centerPx = toScreen(Wgs84(head.latitude, head.longitude))
-                    drawCircle(activeColor.copy(alpha = 0.24f), radius = 13f * density, center = centerPx)
-                    drawCircle(Color.White, radius = 7.5f * density, center = centerPx)
-                    drawCircle(activeColor, radius = 5f * density, center = centerPx)
-                }
             }
         }
 
@@ -451,6 +372,16 @@ internal fun OsmTrailView(
                         }
                     },
                 )
+            }
+        }
+
+        // Like the SDK marker, the moving head must pass above station badges in either
+        // direction. This layer has no pointer handlers, so badges remain tappable.
+        if (playbackHead != null) {
+            Canvas(Modifier.matchParentSize()) {
+                drawCircle(activeColor.copy(alpha = 0.24f), radius = 13f * density, center = playbackHead)
+                drawCircle(Color.White, radius = 7.5f * density, center = playbackHead)
+                drawCircle(activeColor, radius = 5f * density, center = playbackHead)
             }
         }
 

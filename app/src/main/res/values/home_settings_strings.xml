@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="home_empty_description">给旅程起个名字，再用照片记录一路的时间和地点。</string>
+    <string name="home_empty_description">给旅程起个名字，添加照片或写下第一篇旅行笔记。</string>
     <string name="home_add_photos">添加照片</string>
     <string name="home_trip_before_photos">先新建旅行，再选择要添加的照片。</string>
     <string name="home_nav_trips">旅行</string>
@@ -13,8 +13,9 @@
     <string name="home_trip_rename_title">编辑旅行</string>
     <string name="home_trip_delete">删除旅行</string>
     <string name="home_trip_delete_confirm_title">删除旅行日志</string>
-    <plurals name="home_trip_delete_confirm_message">
-        <item quantity="other">确定删除「%1$s」及其中的 %2$d 张照片记录和地点组吗？系统相册中的原图不会被删除。</item>
+    <string name="home_trip_delete_confirm_message">确定永久删除「%1$s」及其中的笔记、地点组和照片记录吗？系统相册中的原图会保留。</string>
+    <plurals name="home_note_count">
+        <item quantity="other">%d 篇笔记</item>
     </plurals>
     <string name="home_trip_delete_failed">删除失败，请重试</string>
     <string name="home_collage_more">+%1$d</string>

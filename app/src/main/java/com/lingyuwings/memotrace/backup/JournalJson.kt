@@ -17,7 +17,15 @@ internal object JournalJson {
     ) {
         checkActive()
         val includeNotes = trips.any { it.notes.isNotEmpty() }
-        val protection = ArchiveProtection.create(password, JOURNAL_FORMAT, if (includeNotes) 2 else 1)
+        val includeNotePlaces = trips.any { row ->
+            row.notes.any { it.placeGroupKey != null || it.anchorLatitude != null || it.anchorLongitude != null }
+        }
+        val version = when {
+            includeNotePlaces -> 3
+            includeNotes -> 2
+            else -> 1
+        }
+        val protection = ArchiveProtection.create(password, JOURNAL_FORMAT, version)
         val checksum = MessageDigest.getInstance("SHA-256")
         val base64 = Base64.getEncoder()
         JsonWriter(output.bufferedWriter()).use { writer ->
@@ -56,7 +64,7 @@ internal object JournalJson {
                 writer.endArray()
                 if (includeNotes) {
                     writer.name("notes").beginArray()
-                    row.notes.forEachIndexed { i, note -> record("$path/notes/$i", note.toJson()) }
+                    row.notes.forEachIndexed { i, note -> record("$path/notes/$i", note.toJson(includeNotePlaces)) }
                     writer.endArray()
                 }
                 writer.endObject()

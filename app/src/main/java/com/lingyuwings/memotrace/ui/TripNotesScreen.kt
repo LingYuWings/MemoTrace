@@ -1,22 +1,23 @@
 package com.lingyuwings.memotrace.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DisplayMode
@@ -26,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -43,83 +45,39 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lingyuwings.memotrace.R
+import com.lingyuwings.memotrace.map.PhotoPlaceGroup
 import com.lingyuwings.memotrace.trip.MAX_NOTE_LENGTH
-import com.lingyuwings.memotrace.trip.TripNote
 import java.time.LocalDate
-
-@Composable
-internal fun TripNotesList(notes: List<TripNote>?, state: LazyListState, onOpen: (TripNote) -> Unit) {
-    val dates = rememberJournalDates()
-    if (notes == null) {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
-        return
-    }
-    if (notes.isEmpty()) {
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(start = 24.dp, end = 24.dp, top = 32.dp, bottom = 104.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        ) {
-            Icon(
-                painterResource(R.drawable.ic_edit), contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp),
-            )
-            Text(stringResource(R.string.notes_empty), style = MaterialTheme.typography.titleLarge)
-            Text(
-                stringResource(R.string.notes_empty_hint), textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        return
-    }
-    val days = remember(notes) { notes.groupBy { it.day } }
-    LazyColumn(
-        state = state,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        for ((day, entries) in days) {
-            item(key = day, contentType = "date") {
-                Text(
-                    dates.heading(LocalDate.parse(day)),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 10.dp).semantics { heading() },
-                )
-            }
-            items(entries, key = { it.id }, contentType = { "note" }) { note ->
-                Card(onClick = { onOpen(note) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        remember(note.body) { note.body.trim().take(512) },
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TripNoteScreen(panel: NotePanel, editor: NoteEditor) {
+internal fun TripNoteScreen(
+    panel: NotePanel,
+    editor: NoteEditor,
+    places: List<PhotoPlaceGroup> = emptyList(),
+) {
     val dates = rememberJournalDates()
     val title = when {
         panel.original == null -> R.string.notes_new
         panel.editing -> R.string.notes_edit
         else -> R.string.notes_read
     }
+    val matchedPlace = remember(panel.place, places) {
+        val anchor = panel.place ?: return@remember null
+        findMatchingPlaceGroup(places, anchor.groupKey, anchor.latitude, anchor.longitude)
+    }
+    val placeLabel = matchedPlace?.let {
+        it.customName ?: stringResource(R.string.place_group_default_name, it.index)
+    }
     var picking by remember { mutableStateOf(false) }
+    var pickingPlace by remember { mutableStateOf(false) }
     BackHandler(onBack = editor::back)
     Scaffold(
         modifier = Modifier.imePadding(),
@@ -161,9 +119,37 @@ internal fun TripNoteScreen(panel: NotePanel, editor: NoteEditor) {
                 )
             }
             if (panel.editing) {
-                FilledTonalButton(enabled = !panel.busy, onClick = { picking = true }) {
-                    Icon(painterResource(R.drawable.ic_calendar), stringResource(R.string.notes_change_day))
-                    Text(dates.date(panel.day), modifier = Modifier.padding(start = 8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        enabled = !panel.busy,
+                        onClick = { picking = true },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_calendar), stringResource(R.string.notes_change_day))
+                        Text(dates.date(panel.day), modifier = Modifier.padding(start = 8.dp))
+                    }
+                    if (places.isNotEmpty() || panel.place != null) {
+                        OutlinedButton(
+                            enabled = !panel.busy,
+                            onClick = { pickingPlace = true },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_location),
+                                contentDescription = stringResource(R.string.notes_change_place),
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = placeLabel ?: stringResource(R.string.notes_choose_place),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                    }
                 }
                 val tooLong = panel.body.length > MAX_NOTE_LENGTH
                 OutlinedTextField(
@@ -182,6 +168,26 @@ internal fun TripNoteScreen(panel: NotePanel, editor: NoteEditor) {
                     dates.heading(panel.day), style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
+                if (placeLabel != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_location),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = placeLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 SelectionContainer(Modifier.weight(1f)) {
                     Text(
                         panel.body, style = MaterialTheme.typography.bodyLarge,
@@ -196,6 +202,19 @@ internal fun TripNoteScreen(panel: NotePanel, editor: NoteEditor) {
             editor.changeDay(it)
             picking = false
         }
+    }
+    if (pickingPlace) {
+        NotePlacePickerDialog(
+            places = places,
+            selectedGroupKey = matchedPlace?.key,
+            onSelect = { chosen ->
+                editor.changePlace(
+                    chosen?.let { NotePlaceAnchor(it.key, it.center.latitude, it.center.longitude) },
+                )
+                pickingPlace = false
+            },
+            onDismiss = { pickingPlace = false },
+        )
     }
     panel.prompt?.let { prompt ->
         val delete = prompt == NotePrompt.DELETE
@@ -241,4 +260,89 @@ private fun NoteDatePicker(day: LocalDate, onDismiss: () -> Unit, onSelect: (Loc
     ) {
         DatePicker(state = state, title = null, headline = null)
     }
+}
+
+@Composable
+private fun NotePlacePickerDialog(
+    places: List<PhotoPlaceGroup>,
+    selectedGroupKey: String?,
+    onSelect: (PhotoPlaceGroup?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.notes_change_place)) },
+        text = {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+            ) {
+                item(key = "__none__") {
+                    val isSelected = selectedGroupKey == null
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(role = Role.RadioButton) { onSelect(null) }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.notes_place_none),
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isSelected) {
+                            Icon(
+                                painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+                items(places, key = { it.key }) { place ->
+                    val isSelected = place.key == selectedGroupKey
+                    val name = place.customName ?: stringResource(R.string.place_group_default_name, place.index)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(role = Role.RadioButton) { onSelect(place) }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.ic_location),
+                            contentDescription = null,
+                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isSelected) {
+                            Icon(
+                                painterResource(R.drawable.ic_check),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
 }

@@ -3,8 +3,15 @@
     <string name="notes_new">New note</string>
     <string name="notes_edit">Edit note</string>
     <string name="notes_read">Trip note</string>
-    <string name="notes_empty">No notes yet</string>
-    <string name="notes_empty_hint">Tap “New note” to write about your trip. You can start without photos.</string>
+    <string name="place_day_heading">Day %1$d · %2$s</string>
+    <string name="place_notes_empty_hint">No notes here yet. Write down what stood out at this place.</string>
+    <string name="place_unlinked_note_tag">Trip note</string>
+    <string name="notes_place_none">No place</string>
+    <string name="notes_choose_place">Link to place</string>
+    <string name="notes_change_place">Choose place</string>
+    <string name="place_legacy_note_label">Previous place note</string>
+    <string name="place_legacy_note_convert">Convert to note</string>
+    <string name="place_legacy_note_clear">Clear note</string>
     <string name="notes_body">Note</string>
     <string name="notes_delete">Delete note</string>
     <string name="notes_delete_title">Delete this note?</string>

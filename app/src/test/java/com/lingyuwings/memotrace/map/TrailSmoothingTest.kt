@@ -56,7 +56,7 @@ class TrailSmoothingTest {
         val fit = computeFitCamera(points, 1080.0, 720.0)
         assertTrue(kotlin.math.abs(fit.center.longitude) > 179.9)
         val camera = stepPlaybackCamera(
-            PlaybackCameraState(0.0, start.longitude, 7.0), end, start, 7.0, 0.05, 1080.0, 256.0,
+            PlaybackCameraState(0.0, start.longitude, 7.0), PlaybackCameraState(0.0, end.longitude, 7.0), 0.05,
         )
         assertTrue(camera.longitude > start.longitude)
     }

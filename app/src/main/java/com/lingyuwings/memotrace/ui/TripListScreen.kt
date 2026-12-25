@@ -100,8 +100,6 @@ private enum class TripEditor { NewTrip, AddPhotos }
 @Composable
 fun TripListScreen(
     trips: List<Trip>?,
-    tripSummaries: Map<Long, TripCardSummary>,
-    photoCounts: Map<Long, Int>,
     model: TripViewModel,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
@@ -117,6 +115,7 @@ fun TripListScreen(
     onTripCreatedFromPhotos: (Long) -> Unit = onTripOpened,
 ) {
     val creation by model.creation.collectAsStateWithLifecycle()
+    val compactActions = useCompactJournalActions()
     var activeTabName by rememberSaveable { mutableStateOf(HomeTab.Trips.name) }
     val activeTab = HomeTab.entries.firstOrNull { it.name == activeTabName } ?: HomeTab.Trips
     var editingTrips by rememberSaveable { mutableStateOf(false) }
@@ -153,17 +152,29 @@ fun TripListScreen(
                     Text(
                         stringResource(
                             when (activeTab) {
-                                HomeTab.Trips -> R.string.trip_list_title
+                                HomeTab.Trips -> if (compactActions) R.string.home_nav_trips else R.string.trip_list_title
                                 HomeTab.Import -> R.string.home_import_title
                                 HomeTab.Settings -> R.string.settings_title
                             },
                         ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 actions = {
                     if (activeTab == HomeTab.Trips && !trips.isNullOrEmpty()) {
-                        TextButton(onClick = { editingTrips = !editingTrips }) {
-                            Text(stringResource(if (editingTrips) R.string.home_edit_done else R.string.home_edit_trips))
+                        val editLabel = stringResource(if (editingTrips) R.string.home_edit_done else R.string.home_edit_trips)
+                        if (compactActions) {
+                            if (!editingTrips) {
+                                IconButton(onClick = { editor = TripEditor.NewTrip }) {
+                                    Icon(painterResource(R.drawable.ic_add), stringResource(R.string.trip_create))
+                                }
+                            }
+                            IconButton(onClick = { editingTrips = !editingTrips }) {
+                                Icon(painterResource(if (editingTrips) R.drawable.ic_check else R.drawable.ic_edit), editLabel)
+                            }
+                        } else {
+                            TextButton(onClick = { editingTrips = !editingTrips }) { Text(editLabel) }
                         }
                     }
                 },
@@ -171,7 +182,7 @@ fun TripListScreen(
             )
         },
         floatingActionButton = {
-            if (activeTab == HomeTab.Trips && !trips.isNullOrEmpty() && !editingTrips) {
+            if (!compactActions && activeTab == HomeTab.Trips && !trips.isNullOrEmpty() && !editingTrips) {
                 ExtendedFloatingActionButton(
                     text = { Text(stringResource(R.string.trip_create)) },
                     icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
@@ -189,10 +200,15 @@ fun TripListScreen(
                         icon = {
                             Icon(
                                 painterResource(if (selected) tab.selectedIconRes else tab.iconRes),
-                                contentDescription = stringResource(tab.labelRes),
+                                contentDescription = null,
                             )
                         },
-                        label = { Text(stringResource(tab.labelRes)) },
+                        label = {
+                            Text(
+                                stringResource(tab.labelRes),
+                                style = if (compactActions) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                            )
+                        },
                     )
                 }
             }
@@ -204,11 +220,12 @@ fun TripListScreen(
             modifier = Modifier.padding(insets).fillMaxSize(),
             label = "home tab",
         ) { currentTab ->
+            val tripSummaries = if (currentTab == HomeTab.Settings) emptyMap()
+            else model.tripSummaries.collectAsStateWithLifecycle().value
             when (currentTab) {
                 HomeTab.Trips -> TripsTabContent(
                     trips = trips,
                     tripSummaries = tripSummaries,
-                    photoCounts = photoCounts,
                     editing = editingTrips,
                     onCreateTrip = { editor = TripEditor.NewTrip },
                     onOpenTrip = onTripOpened,
@@ -220,7 +237,6 @@ fun TripListScreen(
                 HomeTab.Import -> ImportTabContent(
                     trips = trips,
                     tripSummaries = tripSummaries,
-                    photoCounts = photoCounts,
                     onCreateTripAndImport = { editor = TripEditor.AddPhotos },
                     onImportFromAlbum = onAddPhotosToTrip,
                     onImportFromFiles = onOpenFilesForTrip,
@@ -264,10 +280,9 @@ fun TripListScreen(
 
     val deletingTrip = trips?.firstOrNull { it.id == deletingTripId }
     if (deletingTrip != null) {
-        val count = tripSummaries[deletingTrip.id]?.photoCount ?: photoCounts[deletingTrip.id] ?: 0
         DeleteTripDialog(
             trip = deletingTrip,
-            photoCount = count,
+            summary = model.tripSummaries.collectAsStateWithLifecycle().value[deletingTrip.id],
             onConfirm = { model.deleteTrip(deletingTrip.id) },
             onDismiss = { deletingTripId = null },
         )
@@ -278,7 +293,6 @@ fun TripListScreen(
 private fun TripsTabContent(
     trips: List<Trip>?,
     tripSummaries: Map<Long, TripCardSummary>,
-    photoCounts: Map<Long, Int>,
     editing: Boolean,
     onCreateTrip: () -> Unit,
     onOpenTrip: (Long) -> Unit,
@@ -308,17 +322,15 @@ private fun TripsTabContent(
                     start = 16.dp,
                     top = 8.dp,
                     end = 16.dp,
-                    bottom = if (editing) 24.dp else 88.dp,
+                    bottom = if (editing) 24.dp else journalBottomPadding(),
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 items(trips, key = { it.id }) { trip ->
                     val summary = tripSummaries[trip.id]
-                    val count = summary?.photoCount ?: photoCounts[trip.id] ?: 0
                     EqualTripCard(
                         trip = trip,
-                        photoCount = count,
-                        collageThumbnails = summary?.collageThumbnails.orEmpty(),
+                        summary = summary,
                         dateRangeText = summary?.let { dates.range(it.firstDate, it.lastDate) },
                         editing = editing,
                         onOpen = { onOpenTrip(trip.id) },
@@ -336,7 +348,6 @@ private fun TripsTabContent(
 private fun ImportTabContent(
     trips: List<Trip>?,
     tripSummaries: Map<Long, TripCardSummary>,
-    photoCounts: Map<Long, Int>,
     onCreateTripAndImport: () -> Unit,
     onImportFromAlbum: (Long) -> Unit,
     onImportFromFiles: (Long) -> Unit,
@@ -408,7 +419,6 @@ private fun ImportTabContent(
                 }
                 items(trips, key = { it.id }) { trip ->
                     val summary = tripSummaries[trip.id]
-                    val count = summary?.photoCount ?: photoCounts[trip.id] ?: 0
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.large,
@@ -424,7 +434,7 @@ private fun ImportTabContent(
                             ) {
                                 TripCollageCover(
                                     thumbnails = summary?.collageThumbnails.orEmpty(),
-                                    totalPhotoCount = count,
+                                    totalPhotoCount = summary?.photoCount ?: 0,
                                     modifier = Modifier.size(60.dp).clip(MaterialTheme.shapes.medium),
                                     showOverflowBadge = false,
                                 )
@@ -439,7 +449,7 @@ private fun ImportTabContent(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = pluralStringResource(R.plurals.home_photo_count, count, count),
+                                        text = tripContentLabel(summary),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -492,10 +502,19 @@ private fun EmptyTripCard(onCreateTrip: () -> Unit) {
 }
 
 @Composable
+internal fun tripContentLabel(summary: TripCardSummary?): String {
+    val photos = summary?.photoCount ?: 0
+    val notes = summary?.noteCount ?: 0
+    val photoLabel = pluralStringResource(R.plurals.home_photo_count, photos, photos)
+    if (notes == 0) return photoLabel
+    val noteLabel = pluralStringResource(R.plurals.home_note_count, notes, notes)
+    return if (photos == 0) noteLabel else "$photoLabel · $noteLabel"
+}
+
+@Composable
 private fun EqualTripCard(
     trip: Trip,
-    photoCount: Int,
-    collageThumbnails: List<String>,
+    summary: TripCardSummary?,
     dateRangeText: String?,
     editing: Boolean,
     onOpen: () -> Unit,
@@ -504,8 +523,7 @@ private fun EqualTripCard(
     onDelete: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val countLabel = pluralStringResource(R.plurals.home_photo_count, photoCount, photoCount)
-    val subtitle = listOfNotNull(countLabel, dateRangeText).joinToString(" · ")
+    val countLabel = tripContentLabel(summary)
 
     Card(
         onClick = { if (editing) onRename() else onOpen() },
@@ -514,9 +532,9 @@ private fun EqualTripCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         TripCollageCover(
-            thumbnails = collageThumbnails,
-            totalPhotoCount = photoCount,
-            modifier = Modifier.fillMaxWidth().height(172.dp),
+            thumbnails = summary?.collageThumbnails.orEmpty(),
+            totalPhotoCount = summary?.photoCount ?: 0,
+            modifier = Modifier.fillMaxWidth().height(if (useCompactJournalActions()) 108.dp else 172.dp),
             showOverflowBadge = true,
         )
         Row(
@@ -534,8 +552,15 @@ private fun EqualTripCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (dateRangeText != null) {
+                    Text(
+                        text = dateRangeText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
-                    text = subtitle,
+                    text = countLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -614,7 +639,7 @@ private fun EqualTripCard(
 }
 
 @Composable
-private fun TripCollageCover(
+internal fun TripCollageCover(
     thumbnails: List<String>,
     totalPhotoCount: Int,
     modifier: Modifier = Modifier,
@@ -863,7 +888,7 @@ private fun EditTripDialog(
 @Composable
 private fun DeleteTripDialog(
     trip: Trip,
-    photoCount: Int,
+    summary: TripCardSummary?,
     onConfirm: suspend () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -876,7 +901,10 @@ private fun DeleteTripDialog(
         title = { Text(stringResource(R.string.home_trip_delete_confirm_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(pluralStringResource(R.plurals.home_trip_delete_confirm_message, photoCount, trip.title, photoCount))
+                if (summary != null) {
+                    Text(tripContentLabel(summary), style = MaterialTheme.typography.labelLarge)
+                }
+                Text(stringResource(R.string.home_trip_delete_confirm_message, trip.title))
                 if (failed) {
                     Text(
                         stringResource(R.string.home_trip_delete_failed),

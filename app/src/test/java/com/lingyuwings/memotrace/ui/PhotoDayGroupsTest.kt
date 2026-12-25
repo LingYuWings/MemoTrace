@@ -65,6 +65,23 @@ class PhotoDayGroupsTest {
         assertEquals(listOf(2L, 1L), groups[0].photos.map { it.id })
     }
 
+    @Test
+    fun preservesInstantOrderAcrossDayChangesAndKeepsMalformedDatesInUnknownGroup() {
+        val photos = listOf(
+            samplePhoto(5, 5, "2025-03-01 10:00:00"),
+            samplePhoto(1, 1, " 2025-03-01 01:02:03 "),
+            samplePhoto(2, 2, "2025-02-28 23:00:00"),
+            samplePhoto(7, null, "2025-02-28"),
+            samplePhoto(3, 3, "2025-02-29"),
+            samplePhoto(9, 9, "bad"),
+            samplePhoto(4, 4, "2025-02-28 23:05:06"),
+        )
+
+        val groups = groupPhotosByDay(photos)
+        assertEquals(listOf(LocalDate.of(2025, 3, 1), LocalDate.of(2025, 2, 28), null), groups.map { it.date })
+        assertEquals(listOf(listOf(1L, 5L), listOf(2L, 4L), listOf(7L, 3L, 9L)), groups.map { it.photos.map { p -> p.id } })
+    }
+
     private fun samplePhoto(id: Long, millis: Long?, text: String?) = TripPhoto(
         tripId = 1L,
         sourceUri = "content://media/$id",

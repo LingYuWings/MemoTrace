@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -75,7 +76,8 @@ import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.photo.PENDING_THUMBNAIL
 import com.lingyuwings.memotrace.photo.photoThumbnailFile
-import com.lingyuwings.memotrace.ui.parsePhotoDate
+import com.lingyuwings.memotrace.ui.JournalEmptyState
+import com.lingyuwings.memotrace.ui.PhotoDateReader
 import com.lingyuwings.memotrace.ui.rememberJournalDates
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
@@ -99,12 +101,12 @@ internal fun TrailMapScreen(
     onShowMessage: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val online = rememberNetworkAvailable()
-    val photosById = remember(photos) { photos.associateBy { it.id } }
-    val photoNumbers = remember(photos) { photos.mapIndexed { index, photo -> photo.id to index + 1 }.toMap() }
+    val online = onlineMapEnabled && groups.isNotEmpty() && rememberNetworkAvailable()
+    val photosById by remember(photos) { lazy(LazyThreadSafetyMode.NONE) { photos.associateBy { it.id } } }
     val days = remember(groups) {
+        val dates = PhotoDateReader()
         groups.asSequence().flatMap { it.photos.asSequence() }
-            .filter { it.capturedAtMillis != null }.mapNotNull { parsePhotoDate(it.capturedAtText) }
+            .filter { it.capturedAtMillis != null }.mapNotNull { dates.read(it.capturedAtText) }
             .distinct().sorted().toList()
     }
     var selectedDay by rememberSaveable { mutableStateOf<String?>(null) }
@@ -112,7 +114,10 @@ internal fun TrailMapScreen(
         if (focusGroupKey != null || days.size < 2) null else days.firstOrNull { it.toString() == selectedDay }
     }
     LaunchedEffect(focusGroupKey) { if (focusGroupKey != null) selectedDay = null }
-    val trail = remember(photos, groups, activeDay) { buildTrailItinerary(photos, groups, activeDay) }
+    val trail = remember(photos, groups, activeDay) {
+        if (groups.isEmpty()) TrailItinerary(emptyList(), emptyList(), photos.size)
+        else buildTrailItinerary(photos, groups, activeDay)
+    }
     var reducedMotion by remember { mutableStateOf(!ValueAnimator.areAnimatorsEnabled()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reducedMotion = !ValueAnimator.areAnimatorsEnabled() }
     var markerPhotos by remember { mutableStateOf(emptyList<Long>()) }
@@ -141,6 +146,9 @@ internal fun TrailMapScreen(
     val displaySegments = trail.segments
     val defaultGroupFormat = stringResource(R.string.place_group_default_name, 0)
     val playbackLegs = remember(trail, useAmap, amapAnchors, defaultGroupFormat) {
+        val photoNumbers by lazy(LazyThreadSafetyMode.NONE) {
+            buildMap { photos.forEachIndexed { index, photo -> put(photo.id, index + 1) } }
+        }
         fun groupLabel(photoId: Long): String {
             val g = trail.groupByPhotoId[photoId]
             return g?.customName ?: g?.let { context.getString(R.string.place_group_default_name, it.index) }
@@ -274,7 +282,7 @@ internal fun TrailMapScreen(
                             apiKey = apiKey.trim(),
                             groups = trail.groups,
                             anchors = checkNotNull(amapAnchors),
-                            lines = playbackSchedule.lines,
+                            schedule = playbackSchedule,
                             onGroupClick = handleGroupClick,
                             onLoadState = { mapState = it },
                             playbackFrame = playbackFrame,
@@ -288,7 +296,7 @@ internal fun TrailMapScreen(
                 } else {
                     OsmTrailView(
                         groups = trail.groups,
-                        lines = playbackSchedule.lines,
+                        schedule = playbackSchedule,
                         onlineTilesEnabled = onlineMapEnabled && online && !requestAmap,
                         tileSource = mapProvider.effectiveFreeTileSource(),
                         googleTileSession = activeGoogleSession,
@@ -352,15 +360,26 @@ internal fun TrailMapScreen(
             }
             if (!playbackOpen) ExcludedPhotos(trail.excludedCount, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         } else {
-            MapMessage(
-                R.string.amap_empty_points,
-                onOpenTimeline = onOpenTimeline,
-            )
-            ExcludedPhotos(trail.excludedCount, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            JournalEmptyState(
+                icon = R.drawable.ic_route,
+                title = R.string.amap_empty_title,
+                description = if (trail.excludedCount > 0) {
+                    pluralStringResource(R.plurals.place_groups_unlocated_hint, trail.excludedCount, trail.excludedCount)
+                } else {
+                    stringResource(R.string.amap_empty_points)
+                },
+                hasFloatingButton = false,
+            ) {
+                if (onOpenTimeline != null) {
+                    FilledTonalButton(onClick = onOpenTimeline) { Text(stringResource(R.string.amap_open_timeline)) }
+                }
+            }
         }
     }
 
-    val selectedPhotos = markerPhotos.mapNotNull(photosById::get)
+    val selectedPhotos = remember(markerPhotos, photos) {
+        if (markerPhotos.isEmpty()) emptyList() else markerPhotos.mapNotNull(photosById::get)
+    }
     if (selectedPhotos.isNotEmpty()) {
         MarkerPhotoSheet(
             selectedPhotos,

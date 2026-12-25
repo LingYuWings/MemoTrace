@@ -19,7 +19,7 @@ internal fun AmapTrailView(
     apiKey: String,
     groups: List<PhotoPlaceGroup>,
     anchors: Map<Wgs84, RoutePoint>,
-    lines: List<List<RoutePoint>>,
+    schedule: PlaybackSchedule,
     onGroupClick: (PhotoPlaceGroup) -> Unit,
     onLoadState: (MapLoadState) -> Unit,
     modifier: Modifier = Modifier,
@@ -31,7 +31,7 @@ internal fun AmapTrailView(
 ) {
     OsmTrailView(
         groups = groups,
-        lines = lines,
+        schedule = schedule,
         onlineTilesEnabled = true,
         onGroupClick = onGroupClick,
         modifier = modifier,

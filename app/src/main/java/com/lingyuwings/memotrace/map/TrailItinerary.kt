@@ -1,7 +1,7 @@
 package com.lingyuwings.memotrace.map
 
 import com.lingyuwings.memotrace.photo.TripPhoto
-import com.lingyuwings.memotrace.ui.parsePhotoDate
+import com.lingyuwings.memotrace.ui.PhotoDateReader
 import java.time.LocalDate
 
 internal data class TrailItinerary(
@@ -20,8 +20,9 @@ internal fun buildTrailItinerary(
     groups: List<PhotoPlaceGroup>,
     day: LocalDate?,
 ): TrailItinerary {
+    val dates = PhotoDateReader()
     val visible = if (day == null) photos else photos.filter {
-        it.capturedAtMillis != null && parsePhotoDate(it.capturedAtText) == day
+        it.capturedAtMillis != null && dates.read(it.capturedAtText) == day
     }
     val visibleGroups = if (day == null) groups else {
         val ids = visible.mapTo(HashSet()) { it.id }

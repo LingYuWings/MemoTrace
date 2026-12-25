@@ -1,6 +1,5 @@
 <resources>
     <string name="trip_note">Trip description (optional)</string>
-    <string name="place_note">Place note (optional)</string>
     <string name="place_stay">%1$s to %2$s · %3$s here</string>
     <string name="stay_under_minute">Under a minute</string>
     <string name="stay_minutes">%1$d min</string>
