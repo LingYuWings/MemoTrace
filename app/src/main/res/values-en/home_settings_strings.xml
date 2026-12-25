@@ -48,6 +48,12 @@
     <string name="settings_map_provider_osm_description">Open street maps worldwide in WGS84. Best suited to networks outside mainland China.</string>
     <string name="settings_map_provider_google">Google Maps</string>
     <string name="settings_map_provider_google_description">Worldwide 2D street maps. Requires a Google Map Tiles API key.</string>
+    <string name="settings_map_tile_style">Key-free basemap style</string>
+    <string name="settings_map_tile_style_hint">Applies to Esri and OpenStreetMap so trails and photos stand out. Google Maps keeps its official style.</string>
+    <string name="settings_map_tile_style_auto">Match app theme (muted light / dark)</string>
+    <string name="settings_map_tile_style_muted_light">Muted light</string>
+    <string name="settings_map_tile_style_muted_dark">Muted dark</string>
+    <string name="settings_map_tile_style_standard">Standard colors</string>
     <string name="settings_map_key_title_amap">AMap API key</string>
     <string name="settings_map_key_title_google">Google Maps API key</string>
     <string name="settings_map_key_saved">Saved (%1$s)</string>

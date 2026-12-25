@@ -46,6 +46,14 @@ private val cacheEpoch = MutableStateFlow(0L)
 @Synchronized private fun diskCache(context: Context): TileDiskCache =
     disk ?: TileDiskCache(File(context.cacheDir, "map-tiles")).also { disk = it }
 
+@Synchronized internal fun resetMapTileDiskCacheForTest(root: File? = null) {
+    disk = root?.let { TileDiskCache(it) }
+    osmTileMemoryCache.evictAll()
+    cacheEpoch.value = disk?.generation ?: 0L
+}
+
+internal fun currentMapCacheEpoch(): Long = cacheEpoch.value
+
 internal suspend fun mapCacheBytes(context: Context, clear: Boolean = false): Long = withContext(Dispatchers.IO) {
     val cache = diskCache(context)
     if (clear) synchronized(cache) {
@@ -68,6 +76,9 @@ internal fun rememberVisibleTiles(
     val context = LocalContext.current.applicationContext
     val changed = remember { mutableIntStateOf(0) }
     val epoch by cacheEpoch.collectAsState()
+    LaunchedEffect(epoch) {
+        if (epoch > 0L) changed.intValue++
+    }
     if (enabled) {
         for (tile in remember(visible) { visible.distinct() }) key(tile) {
             LaunchedEffect(epoch, google, source) {
@@ -81,28 +92,35 @@ internal fun rememberVisibleTiles(
 }
 
 private suspend fun loadTile(context: Context, tile: TileKey, url: String, epoch: Long): Boolean =
-    withContext(Dispatchers.IO) {
-        val cache = diskCache(context)
-        val lock = tileLocks[tile.hashCode() and (tileLocks.size - 1)]
-        lock.withLock {
-            if (epoch != cache.generation) return@withLock false
-            if (osmTileMemoryCache.get(tile) != null) return@withLock true
-            val saved = cache.read(tile)
-            var bitmap = saved?.let(::decodeTile)
-            if (bitmap == null) {
-                if (saved != null) cache.remove(tile)
-                val bytes = downloadSlots.withPermit { downloadTile(url) } ?: return@withLock false
-                ensureActive()
-                bitmap = decodeTile(bytes) ?: return@withLock false
-                cache.put(tile, bytes, epoch)
-            }
-            synchronized(cache) {
-                if (epoch != cache.generation) return@withLock false
-                osmTileMemoryCache.put(tile, bitmap)
-            }
-            true
+    loadTileForCache(context, tile, epoch) { downloadSlots.withPermit { downloadTile(url) } }
+
+internal suspend fun loadTileForCache(
+    context: Context,
+    tile: TileKey,
+    epoch: Long,
+    fetch: suspend () -> ByteArray?,
+): Boolean = withContext(Dispatchers.IO) {
+    val cache = diskCache(context)
+    val lock = tileLocks[tile.hashCode() and (tileLocks.size - 1)]
+    lock.withLock {
+        if (epoch != cache.generation) return@withLock false
+        if (osmTileMemoryCache.get(tile) != null) return@withLock true
+        val saved = cache.read(tile)
+        var bitmap = saved?.let(::decodeTile)
+        if (bitmap == null) {
+            if (saved != null) cache.remove(tile)
+            val bytes = fetch() ?: return@withLock false
+            ensureActive()
+            bitmap = decodeTile(bytes) ?: return@withLock false
+            cache.put(tile, bytes, epoch)
         }
+        synchronized(cache) {
+            if (epoch != cache.generation) return@withLock false
+            osmTileMemoryCache.put(tile, bitmap)
+        }
+        true
     }
+}
 
 private fun decodeTile(bytes: ByteArray): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -145,23 +163,53 @@ internal suspend fun InputStream.readTileBytes(): ByteArray? {
     }
 }
 
+internal fun isDarkMapBackdrop(
+    style: MapTileStyle,
+    darkTheme: Boolean,
+    isGoogle: Boolean,
+    onlineTilesEnabled: Boolean,
+): Boolean {
+    if (!onlineTilesEnabled || isGoogle) return darkTheme
+    return when (style) {
+        MapTileStyle.Auto -> darkTheme
+        MapTileStyle.MutedDark -> true
+        MapTileStyle.MutedLight, MapTileStyle.Standard -> false
+    }
+}
+
+internal fun streetMapColorMatrix(
+    style: MapTileStyle,
+    darkTheme: Boolean,
+    isGoogle: Boolean,
+): ColorMatrix? {
+    if (isGoogle || style == MapTileStyle.Standard) return null
+    val dark = style == MapTileStyle.MutedDark || (style == MapTileStyle.Auto && darkTheme)
+    val saturation = if (dark) 0.34f else 0.45f
+    val brightness = if (dark) 206f else 28f
+    val luminance = (if (dark) -0.68f else 0.90f) - saturation
+    val r = 0.213f * luminance
+    val g = 0.715f * luminance
+    val b = 0.072f * luminance
+    return ColorMatrix(floatArrayOf(
+        r + saturation, g, b, 0f, brightness,
+        r, g + saturation, b, 0f, brightness,
+        r, g, b + saturation, 0f, brightness,
+        0f, 0f, 0f, 1f, 0f,
+    ))
+}
+
+internal fun streetMapColorFilter(
+    style: MapTileStyle,
+    darkTheme: Boolean,
+    isGoogle: Boolean,
+): ColorFilter? = streetMapColorMatrix(style, darkTheme, isGoogle)?.let(ColorFilter::colorMatrix)
+
 /** Muted street maps leave the trail readable. Never recolor Google tiles or attribution. */
 @Composable
-internal fun rememberStreetMapFilter(google: Boolean): ColorFilter? {
+internal fun rememberStreetMapFilter(
+    google: Boolean,
+    tileStyle: MapTileStyle = MapTileStyle.Auto,
+): ColorFilter? {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    return remember(google, dark) {
-        if (google) return@remember null
-        val saturation = if (dark) 0.36f else 0.54f
-        val brightness = if (dark) 205f else 26f
-        val luminance = (if (dark) -0.68f else 0.90f) - saturation
-        val r = 0.213f * luminance
-        val g = 0.715f * luminance
-        val b = 0.072f * luminance
-        ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
-            r + saturation, g, b, 0f, brightness,
-            r, g + saturation, b, 0f, brightness,
-            r, g, b + saturation, 0f, brightness,
-            0f, 0f, 0f, 1f, 0f,
-        )))
-    }
+    return remember(google, tileStyle, dark) { streetMapColorFilter(tileStyle, dark, google) }
 }

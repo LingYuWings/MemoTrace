@@ -46,6 +46,12 @@
     <string name="settings_map_provider_osm_description">开源全球街道底图，免密钥、WGS84 坐标，海外或代理环境推荐</string>
     <string name="settings_map_provider_google">Google 地图</string>
     <string name="settings_map_provider_google_description">全球 2D 街道底图（需填写 Google Map Tiles 密钥）</string>
+    <string name="settings_map_tile_style">免密钥底图样式</string>
+    <string name="settings_map_tile_style_hint">用于 Esri 与 OpenStreetMap，突出彩色足迹与照片；Google 地图保留官方配色。</string>
+    <string name="settings_map_tile_style_auto">跟随主题（低饱和浅色 / 暗色）</string>
+    <string name="settings_map_tile_style_muted_light">柔和浅色</string>
+    <string name="settings_map_tile_style_muted_dark">柔和暗色</string>
+    <string name="settings_map_tile_style_standard">标准街道原色</string>
     <string name="settings_map_key_title_amap">高德地图密钥（API Key）</string>
     <string name="settings_map_key_title_google">Google 地图密钥（API Key）</string>
     <string name="settings_map_key_saved">已填写（%1$s）</string>

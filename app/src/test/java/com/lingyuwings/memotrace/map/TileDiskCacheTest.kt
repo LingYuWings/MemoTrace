@@ -54,4 +54,24 @@ class TileDiskCacheTest {
         assertNull(cache.read(a))
         assertEquals(0L, cache.sizeBytes())
     }
+
+    @Test fun overwritesExistingTileAndPrunesEmptyDirectoriesOnEvictionAndRemoval() {
+        val cache = TileDiskCache(directory.root, 6)
+        assertTrue(cache.put(a, byteArrayOf(1, 2)))
+        assertEquals(2L, cache.sizeBytes())
+        // Overwriting an existing key updates both payload and tracked byte count safely.
+        assertTrue(cache.put(a, byteArrayOf(9, 8, 7, 6)))
+        assertEquals(4L, cache.sizeBytes())
+        assertArrayEquals(byteArrayOf(9, 8, 7, 6), cache.read(a))
+
+        // Writing c (3 bytes) exceeds 6 bytes -> evicts a and prunes its now-empty folder tree.
+        assertTrue(cache.put(c, payload))
+        assertEquals(3L, cache.sizeBytes())
+        assertNull(cache.read(a))
+        assertFalse(File(directory.root, "osm-standard").exists())
+
+        cache.remove(c)
+        assertEquals(0L, cache.sizeBytes())
+        assertFalse(File(directory.root, "esri-street").exists())
+    }
 }

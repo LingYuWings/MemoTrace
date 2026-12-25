@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
+import com.lingyuwings.memotrace.map.MapTileStyle
 import com.lingyuwings.memotrace.map.normalizeMapApiKey
 import com.lingyuwings.memotrace.map.revokeAmapConsent
 import com.lingyuwings.memotrace.ui.MemoTraceApp
@@ -36,6 +37,9 @@ class MainActivity : ComponentActivity() {
             var onlineMapEnabled by remember { mutableStateOf(settings.getBoolean("amap_consent", false)) }
             var mapProvider by remember {
                 mutableStateOf(MapProvider.fromName(settings.getString("map_provider", null)))
+            }
+            var mapTileStyle by remember {
+                mutableStateOf(MapTileStyle.fromName(settings.getString("map_tile_style", null)))
             }
             var userApiKeys by remember {
                 mutableStateOf(
@@ -70,6 +74,11 @@ class MainActivity : ComponentActivity() {
                         if (it != MapProvider.Amap) {
                             revokeAmapConsent(this)
                         }
+                    },
+                    mapTileStyle = mapTileStyle,
+                    onMapTileStyleChange = {
+                        mapTileStyle = it
+                        settings.edit().putString("map_tile_style", it.name).apply()
                     },
                     userApiKeys = userApiKeys,
                     onMapApiKeyChange = { provider, rawKey ->

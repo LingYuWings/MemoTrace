@@ -51,6 +51,7 @@ import com.lingyuwings.memotrace.map.AMAP_SDK_INCLUDED
 import com.lingyuwings.memotrace.map.AmapLocationPickerView
 import com.lingyuwings.memotrace.map.GoogleTileSessionState
 import com.lingyuwings.memotrace.map.MapProvider
+import com.lingyuwings.memotrace.map.MapTileStyle
 import com.lingyuwings.memotrace.map.OsmLocationPickerView
 import com.lingyuwings.memotrace.map.PhotoPlaceGroup
 import com.lingyuwings.memotrace.map.Wgs84
@@ -75,6 +76,7 @@ internal fun PhotoLocationPickerDialog(
     onDismiss: () -> Unit,
     onSave: suspend (PhotoLocation) -> Unit,
     onClearLocations: (suspend () -> Unit)? = null,
+    mapTileStyle: MapTileStyle = MapTileStyle.Auto,
 ) {
     if (targets.isEmpty()) return
 
@@ -227,6 +229,7 @@ internal fun PhotoLocationPickerDialog(
                             onCenterChanged = ::applyCoordinateFromMap,
                             onSelectGroupReference = { jumpToCoordinate(it.center) },
                             tileSource = mapProvider.effectiveFreeTileSource(),
+                            tileStyle = mapTileStyle,
                             googleTileSession = activeGoogleSession,
                             modifier = Modifier.fillMaxSize(),
                         )

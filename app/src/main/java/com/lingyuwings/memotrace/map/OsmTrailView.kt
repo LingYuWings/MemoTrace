@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -85,6 +86,7 @@ internal fun OsmTrailView(
     onGroupClick: (PhotoPlaceGroup) -> Unit,
     modifier: Modifier = Modifier,
     tileSource: FreeMapTileSource = FreeMapTileSource.Esri,
+    tileStyle: MapTileStyle = MapTileStyle.Auto,
     googleTileSession: GoogleTileSession? = null,
     playbackFrame: TrailPlaybackFrame? = null,
     cameraCommand: MapCameraCommand? = null,
@@ -94,8 +96,18 @@ internal fun OsmTrailView(
     val lines = schedule.lines
     val density = LocalDensity.current.density
     val tileSizePx = DEFAULT_TILE_SIZE_PX * density.coerceIn(1f, 2.5f)
-    val bgColor = MaterialTheme.colorScheme.surfaceContainerLowest
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val darkBackdrop = isDarkMapBackdrop(tileStyle, darkTheme, googleTileSession != null, onlineTilesEnabled)
+    val bgColor = when {
+        darkBackdrop && !darkTheme -> Color(0xFF181C1B)
+        !darkBackdrop && darkTheme -> Color(0xFFF3F6F5)
+        else -> MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+    val gridColor = when {
+        darkBackdrop && !darkTheme -> Color.White.copy(alpha = 0.14f)
+        !darkBackdrop && darkTheme -> Color.Black.copy(alpha = 0.12f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    }
 
     var center by remember { mutableStateOf(groups.firstOrNull()?.center ?: Wgs84(30.25, 120.15)) }
     var zoom by remember { mutableDoubleStateOf(13.0) }
@@ -235,7 +247,7 @@ internal fun OsmTrailView(
         }
 
         val tileVersion by rememberVisibleTiles(visibleTileKeys, onlineTilesEnabled, googleTileSession, tileSource)
-        val tileFilter = rememberStreetMapFilter(googleTileSession != null)
+        val tileFilter = rememberStreetMapFilter(googleTileSession != null, tileStyle)
 
         val clusterZoom = if (playbackFrame == null) zoom else kotlin.math.round(zoom * 4.0) / 4.0
         val clusterRadiusPx = if (clusterZoom >= 17.5) 22.0 * density else 68.0 * density
@@ -250,7 +262,7 @@ internal fun OsmTrailView(
         }
 
         val playbackHead = playbackFrame?.headPoint?.let { toScreen(Wgs84(it.latitude, it.longitude)) }
-        val activeColor = Color(TrailLineStyle.Playback.argb)
+        val activeColor = Color(if (darkBackdrop) TrailLineStyle.PlaybackDark.argb else TrailLineStyle.Playback.argb)
 
         // Base map canvas: grid, tiles, smooth curved trail arcs, and playback animation.
         Canvas(
@@ -322,11 +334,23 @@ internal fun OsmTrailView(
             }
 
             val baseAlpha = if (playbackFrame != null) 0.28f else 1f
+            val baseStroke = Color(if (darkBackdrop) TrailLineStyle.TrailDark.argb else TrailLineStyle.Trail.argb)
+                .copy(alpha = baseAlpha)
+            val baseCasing = if (darkBackdrop) {
+                Color(0xFF141A19).copy(alpha = 0.88f * baseAlpha)
+            } else {
+                Color.White.copy(alpha = 0.72f * baseAlpha)
+            }
+            val activeCasing = if (darkBackdrop) {
+                Color(0xFF10151C).copy(alpha = 0.92f)
+            } else {
+                Color.White.copy(alpha = 0.9f)
+            }
             drawTrail(
                 completed = lines.size,
                 active = emptyList(),
-                strokeColor = Color(TrailLineStyle.Trail.argb).copy(alpha = baseAlpha),
-                casingColor = Color.White.copy(alpha = 0.72f * baseAlpha),
+                strokeColor = baseStroke,
+                casingColor = baseCasing,
                 strokeWidth = 3.6f * density,
                 casingWidth = 6.2f * density,
             )
@@ -335,7 +359,7 @@ internal fun OsmTrailView(
                     completed = playbackFrame.completedLines.size,
                     active = playbackFrame.activeLine,
                     strokeColor = activeColor,
-                    casingColor = Color.White.copy(alpha = 0.9f),
+                    casingColor = activeCasing,
                     strokeWidth = 4.6f * density,
                     casingWidth = 7.4f * density,
                 )

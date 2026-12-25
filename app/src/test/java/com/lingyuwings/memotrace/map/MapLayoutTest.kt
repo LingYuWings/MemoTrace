@@ -23,14 +23,22 @@ import com.lingyuwings.memotrace.descendants
 import com.lingyuwings.memotrace.photo.PENDING_THUMBNAIL
 import com.lingyuwings.memotrace.photo.TripPhoto
 import com.lingyuwings.memotrace.renderCompactUi
+import com.lingyuwings.memotrace.ui.MapCacheSetting
 import com.lingyuwings.memotrace.ui.formatRouteDistance
 import com.lingyuwings.memotrace.ui.theme.ThemeMode
+import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -38,6 +46,11 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "zh-rCN-w360dp-h640dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MapLayoutTest {
+    @get:Rule val tempDir = TemporaryFolder()
+
+    @After fun cleanUpTileCache() {
+        resetMapTileDiskCacheForTest(null)
+    }
     @Test fun compactPlaybackBarKeepsIndependentAccessibleControlsAtDoubleFontScale() {
         verifyCompactPlaybackControls()
     }
@@ -256,6 +269,112 @@ class MapLayoutTest {
             assertEquals(230f, tall.bottom - 4f, 1f)
             assertEquals(100f, short.center.x, 1f)
             assertEquals(210f, tall.center.x, 1f)
+        }
+    }
+
+    @Test fun mapNoticeStripCanBeDismissedWhileKeepingAttributionVisible() {
+        val photos = (1L..2L).map { id ->
+            TripPhoto(
+                1, "sample", "sample-$id", PENDING_THUMBNAIL, id, "2026-01-01 00:00:00", null, null,
+                0.0, id.toDouble(), id = id,
+            )
+        }
+        val groups = buildPhotoPlaceGroups(photos)
+        renderCompactUi(ThemeMode.Light, {
+            TrailMapScreen(photos, groups, onlineMapEnabled = false, apiKey = "", onOpenSettings = {})
+        }) { activity, initial ->
+            fun nodes() = descendants(initial.first())
+            val noticeText = activity.getString(R.string.osm_banner_disabled)
+            val dismissDesc = activity.getString(R.string.map_dismiss_notice)
+            val offlineLabel = activity.getString(R.string.osm_offline_canvas)
+
+            assertTrue(nodes().any { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == noticeText } == true
+            })
+            val dismiss = nodes().single {
+                dismissDesc in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            }
+            assertTrue(dismiss.touchBoundsInRoot.width >= 48f && dismiss.touchBoundsInRoot.height >= 48f)
+            assertTrue(dismiss.config[SemanticsActions.OnClick].action!!.invoke())
+            advanceUiTime(120)
+
+            assertTrue(nodes().none { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == noticeText } == true
+            })
+            assertTrue(nodes().any { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == offlineLabel } == true
+            })
+        }
+    }
+
+    @Test fun attributionLabelsMatchEsriOsmGoogleAndOfflineModes() {
+        val schedule = buildPlaybackSchedule(emptyList())
+        val googleSession = GoogleTileSession(
+            apiKey = "test-key",
+            sessionToken = "test-token",
+            expiryEpochSeconds = (System.currentTimeMillis() / 1000L) + 3600L,
+            language = MapLabelLanguage.Chinese,
+        )
+        val cases = listOf(
+            Triple(false, FreeMapTileSource.Esri, null) to R.string.osm_offline_canvas,
+            Triple(true, FreeMapTileSource.Esri, null) to R.string.esri_attribution,
+            Triple(true, FreeMapTileSource.OpenStreetMap, null) to R.string.osm_attribution,
+            Triple(true, FreeMapTileSource.Esri, googleSession) to R.string.google_attribution,
+        )
+        for ((config, expectedRes) in cases) {
+            val (online, source, google) = config
+            renderCompactUi(ThemeMode.Light, {
+                OsmTrailView(
+                    groups = emptyList(),
+                    schedule = schedule,
+                    onlineTilesEnabled = online,
+                    onGroupClick = {},
+                    tileSource = source,
+                    googleTileSession = google,
+                    modifier = Modifier.size(320.dp),
+                )
+            }, fontScale = 1f) { activity, nodes ->
+                val expected = activity.getString(expectedRes)
+                assertTrue("Expected attribution: $expected", nodes.any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == expected } == true
+                })
+            }
+        }
+    }
+
+    @Test fun mapCacheSettingShowsUsageAndClearsCacheAtDoubleFontScale() {
+        resetMapTileDiskCacheForTest(tempDir.root)
+        val context = RuntimeEnvironment.getApplication()
+        val pngBytes = ByteArrayOutputStream().use { out ->
+            Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.GREEN)
+                compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            out.toByteArray()
+        }
+        runBlocking {
+            assertTrue(loadTileForCache(context, TileKey("esri-street", 5, 1, 2), currentMapCacheEpoch()) { pngBytes })
+            assertTrue(mapCacheBytes(context) > 0L)
+        }
+        renderCompactUi(ThemeMode.Light, {
+            MapCacheSetting()
+        }) { activity, initial ->
+            fun nodes() = descendants(initial.first())
+            val clearLabel = activity.getString(R.string.map_cache_clear)
+            advanceUiTime(160)
+            val clearButton = nodes().single { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == clearLabel } == true
+            }
+            assertTrue("clear touch height ${clearButton.touchBoundsInRoot}", clearButton.touchBoundsInRoot.height >= 48f)
+            assertTrue("clear touch width ${clearButton.touchBoundsInRoot}", clearButton.touchBoundsInRoot.width >= 48f)
+            assertFalse(clearButton.config.contains(SemanticsProperties.Disabled))
+            assertTrue(clearButton.config[SemanticsActions.OnClick].action!!.invoke())
+            advanceUiTime(240)
+            runBlocking { assertEquals(0L, mapCacheBytes(activity)) }
+            val afterClear = nodes().single { node ->
+                node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == clearLabel } == true
+            }
+            assertTrue(afterClear.config.contains(SemanticsProperties.Disabled))
         }
     }
 }

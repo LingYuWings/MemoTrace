@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
+import com.lingyuwings.memotrace.map.MapTileStyle
 import com.lingyuwings.memotrace.map.PhotoPlaceGroup
 import com.lingyuwings.memotrace.map.TrailMapScreen
 import com.lingyuwings.memotrace.map.buildPhotoPlaceGroups
@@ -87,6 +88,7 @@ internal fun TripDetailScreen(
     onEditGroup: suspend (PhotoPlaceGroup, String, String) -> Unit,
     onSavePhotoJournal: suspend (TripPhoto, String, Boolean) -> Unit,
     onBack: () -> Unit,
+    mapTileStyle: MapTileStyle = MapTileStyle.Auto,
 ) {
     val trip = trips?.firstOrNull { it.id == tripId }
     val journal = remember(trip?.coverPhotoId, onSavePhotoJournal) {
@@ -352,6 +354,7 @@ internal fun TripDetailScreen(
                                 onOpenSettings = onOpenSettings,
                                 modifier = Modifier.fillMaxSize(),
                                 mapProvider = mapProvider,
+                                tileStyle = mapTileStyle,
                                 focusGroupKey = mapFocusGroupKey,
                                 onFocusConsumed = { mapFocusGroupKey = null },
                                 onOpenGroup = { group ->
@@ -385,6 +388,7 @@ internal fun TripDetailScreen(
             groups = places.groups,
             onlineMapEnabled = onlineMapEnabled,
             mapProvider = mapProvider,
+            mapTileStyle = mapTileStyle,
             apiKey = mapApiKey,
             onDismiss = { editingLocationPhotoIds = emptyList() },
             onSave = { location ->

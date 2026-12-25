@@ -36,6 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -70,12 +72,23 @@ internal fun OsmLocationPickerView(
     onSelectGroupReference: (PhotoPlaceGroup) -> Unit,
     modifier: Modifier = Modifier,
     tileSource: FreeMapTileSource = FreeMapTileSource.Esri,
+    tileStyle: MapTileStyle = MapTileStyle.Auto,
     googleTileSession: GoogleTileSession? = null,
 ) {
     val density = LocalDensity.current.density
     val tileSizePx = DEFAULT_TILE_SIZE_PX * density.coerceIn(1f, 2.5f)
-    val bgColor = MaterialTheme.colorScheme.surfaceContainerLowest
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val darkBackdrop = isDarkMapBackdrop(tileStyle, darkTheme, googleTileSession != null, onlineTilesEnabled)
+    val bgColor = when {
+        darkBackdrop && !darkTheme -> Color(0xFF181C1B)
+        !darkBackdrop && darkTheme -> Color(0xFFF3F6F5)
+        else -> MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+    val gridColor = when {
+        darkBackdrop && !darkTheme -> Color.White.copy(alpha = 0.14f)
+        !darkBackdrop && darkTheme -> Color.Black.copy(alpha = 0.12f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    }
 
     var center by remember { mutableStateOf(targetWgs84) }
     var zoom by remember { mutableDoubleStateOf(initialZoom.coerceIn(PICKER_MIN_ZOOM, PICKER_MAX_ZOOM)) }
@@ -131,7 +144,7 @@ internal fun OsmLocationPickerView(
         }
 
         val tileVersion by rememberVisibleTiles(visibleTileKeys, onlineTilesEnabled, googleTileSession, tileSource)
-        val tileFilter = rememberStreetMapFilter(googleTileSession != null)
+        val tileFilter = rememberStreetMapFilter(googleTileSession != null, tileStyle)
 
         Canvas(
             modifier = Modifier

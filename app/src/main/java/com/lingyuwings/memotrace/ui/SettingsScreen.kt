@@ -38,6 +38,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,6 +65,7 @@ import com.lingyuwings.memotrace.map.AMAP_SDK_INCLUDED
 import com.lingyuwings.memotrace.map.MAP_CACHE_LIMIT_MIB
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
+import com.lingyuwings.memotrace.map.MapTileStyle
 import com.lingyuwings.memotrace.map.mapCacheBytes
 import com.lingyuwings.memotrace.map.maskMapApiKey
 import com.lingyuwings.memotrace.selectLanguage
@@ -82,6 +84,8 @@ fun SettingsScreen(
     onOpenApiKeySettings: () -> Unit,
     onOnlineMapEnabledChange: (Boolean) -> Unit,
     onBack: () -> Unit,
+    mapTileStyle: MapTileStyle = MapTileStyle.Auto,
+    onMapTileStyleChange: (MapTileStyle) -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
@@ -108,6 +112,8 @@ fun SettingsScreen(
             onlineMapEnabled = onlineMapEnabled,
             mapProvider = mapProvider,
             onMapProviderChange = onMapProviderChange,
+            mapTileStyle = mapTileStyle,
+            onMapTileStyleChange = onMapTileStyleChange,
             userApiKeys = userApiKeys,
             onOpenApiKeySettings = onOpenApiKeySettings,
             onOnlineMapEnabledChange = onOnlineMapEnabledChange,
@@ -128,6 +134,8 @@ internal fun SettingsContent(
     onOpenApiKeySettings: () -> Unit,
     onOnlineMapEnabledChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    mapTileStyle: MapTileStyle = MapTileStyle.Auto,
+    onMapTileStyleChange: (MapTileStyle) -> Unit = {},
 ) {
     var disclosureTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -222,6 +230,35 @@ internal fun SettingsContent(
                                     onMapProviderChange(provider)
                                 }
                             },
+                        )
+                    }
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                Text(
+                    text = stringResource(R.string.settings_map_tile_style),
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 2.dp)
+                        .semantics { heading() },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Text(
+                    text = stringResource(R.string.settings_map_tile_style_hint),
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Column(modifier = Modifier.selectableGroup()) {
+                    MapTileStyle.entries.forEachIndexed { index, style ->
+                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                        PreferenceOption(
+                            label = when (style) {
+                                MapTileStyle.Auto -> R.string.settings_map_tile_style_auto
+                                MapTileStyle.MutedLight -> R.string.settings_map_tile_style_muted_light
+                                MapTileStyle.MutedDark -> R.string.settings_map_tile_style_muted_dark
+                                MapTileStyle.Standard -> R.string.settings_map_tile_style_standard
+                            },
+                            selected = style == mapTileStyle,
+                            onSelect = { onMapTileStyleChange(style) },
                         )
                     }
                 }
@@ -365,12 +402,14 @@ private fun ApiKeyEntryRow(
 }
 
 @Composable
-private fun MapCacheSetting() {
+internal fun MapCacheSetting() {
     val context = LocalContext.current
     var size by remember { mutableStateOf<Long?>(null) }
     var clearing by remember { mutableStateOf(false) }
     var clearFailed by remember { mutableStateOf(false) }
-    LaunchedEffect(clearing, context) {
+    var refreshNonce by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshNonce++ }
+    LaunchedEffect(clearing, refreshNonce, context) {
         size = mapCacheBytes(context, clear = clearing)
         if (clearing) {
             clearFailed = size != 0L
@@ -398,7 +437,11 @@ private fun MapCacheSetting() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        TextButton(enabled = !clearing && (size ?: 0L) > 0L, onClick = { clearing = true }) {
+        TextButton(
+            enabled = !clearing && (size ?: 0L) > 0L,
+            onClick = { clearing = true },
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
             Text(stringResource(R.string.map_cache_clear))
         }
     }

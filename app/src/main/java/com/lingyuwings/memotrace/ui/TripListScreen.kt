@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
+import com.lingyuwings.memotrace.map.MapTileStyle
 import com.lingyuwings.memotrace.trip.Trip
 import com.lingyuwings.memotrace.trip.normalizeTripTitle
 import com.lingyuwings.memotrace.ui.theme.ThemeMode
@@ -113,6 +114,8 @@ fun TripListScreen(
     onAddPhotosToTrip: (Long) -> Unit,
     onOpenFilesForTrip: (Long) -> Unit,
     onTripCreatedFromPhotos: (Long) -> Unit = onTripOpened,
+    mapTileStyle: MapTileStyle = MapTileStyle.Auto,
+    onMapTileStyleChange: (MapTileStyle) -> Unit = {},
 ) {
     val creation by model.creation.collectAsStateWithLifecycle()
     val compactActions = useCompactJournalActions()
@@ -249,6 +252,8 @@ fun TripListScreen(
                     onlineMapEnabled = onlineMapEnabled,
                     mapProvider = mapProvider,
                     onMapProviderChange = onMapProviderChange,
+                    mapTileStyle = mapTileStyle,
+                    onMapTileStyleChange = onMapTileStyleChange,
                     userApiKeys = userApiKeys,
                     onOpenApiKeySettings = onOpenApiKeySettings,
                     onOnlineMapEnabledChange = onOnlineMapEnabledChange,

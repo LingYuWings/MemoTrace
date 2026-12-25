@@ -69,6 +69,20 @@ enum class MapProvider {
     }
 }
 
+/** Display style for key-free raster basemaps (Esri / OpenStreetMap). Google tiles keep official colors. */
+enum class MapTileStyle {
+    Auto,
+    MutedLight,
+    MutedDark,
+    Standard,
+    ;
+
+    companion object {
+        fun fromName(name: String?): MapTileStyle =
+            entries.firstOrNull { it.name == name } ?: Auto
+    }
+}
+
 /** User-provided API keys persisted locally per keyed map basemap provider. */
 data class MapApiKeys(
     val amap: String = "",
@@ -120,4 +134,6 @@ internal enum class MapLoadState { Loading, Ready, Failed }
 internal enum class TrailLineStyle(val argb: Int) {
     Trail(0xff007a69.toInt()),
     Playback(0xff1b6ce5.toInt()),
+    TrailDark(0xff4fd8c2.toInt()),
+    PlaybackDark(0xff66a8ff.toInt()),
 }

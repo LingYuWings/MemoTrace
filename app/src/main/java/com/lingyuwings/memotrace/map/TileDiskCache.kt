@@ -2,6 +2,8 @@ package com.lingyuwings.memotrace.map
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 internal const val MAP_CACHE_LIMIT_MIB = 128
 internal const val MAX_TILE_BYTES = 2 * 1024 * 1024
@@ -37,6 +39,14 @@ internal class TileDiskCache(
         indexed = true
     }
 
+    private fun pruneEmptyParents(file: File) {
+        var dir = file.parentFile
+        while (dir != null && dir != root) {
+            if (!dir.delete()) break
+            dir = dir.parentFile
+        }
+    }
+
     private fun trim() {
         val iterator = entries.iterator()
         while (bytes > limit && iterator.hasNext()) {
@@ -44,6 +54,7 @@ internal class TileDiskCache(
             if (tile.delete() || !tile.exists()) {
                 iterator.remove()
                 bytes -= length
+                pruneEmptyParents(tile)
             }
         }
     }
@@ -74,6 +85,7 @@ internal class TileDiskCache(
         val tile = file(key)
         bytes -= entries.remove(tile) ?: 0L
         tile.delete()
+        pruneEmptyParents(tile)
     }
 
     @Synchronized fun put(key: TileKey, data: ByteArray, requestedGeneration: Long = generation): Boolean {
@@ -85,7 +97,7 @@ internal class TileDiskCache(
         val temporary = File(dir, "${key.y}.tmp")
         try {
             temporary.writeBytes(data)
-            if (!temporary.renameTo(target)) return false
+            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             val size = data.size.toLong()
             bytes += size - (entries.put(target, size) ?: 0L)
             trim()

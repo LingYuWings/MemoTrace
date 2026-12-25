@@ -25,6 +25,7 @@ import androidx.navigation.navArgument
 import com.lingyuwings.memotrace.R
 import com.lingyuwings.memotrace.map.MapApiKeys
 import com.lingyuwings.memotrace.map.MapProvider
+import com.lingyuwings.memotrace.map.MapTileStyle
 import com.lingyuwings.memotrace.photo.MediaAccess
 import com.lingyuwings.memotrace.ui.theme.ThemeMode
 import com.lingyuwings.memotrace.ui.theme.standardFastEffects
@@ -40,6 +41,8 @@ fun MemoTraceApp(
     onMapProviderChange: (MapProvider) -> Unit,
     userApiKeys: MapApiKeys,
     onMapApiKeyChange: (MapProvider, String) -> Unit,
+    mapTileStyle: MapTileStyle = MapTileStyle.Auto,
+    onMapTileStyleChange: (MapTileStyle) -> Unit = {},
     model: TripViewModel = viewModel(),
 ) {
     val controller = rememberNavController()
@@ -136,6 +139,8 @@ fun MemoTraceApp(
                 onOnlineMapEnabledChange = onOnlineMapEnabledChange,
                 mapProvider = mapProvider,
                 onMapProviderChange = onMapProviderChange,
+                mapTileStyle = mapTileStyle,
+                onMapTileStyleChange = onMapTileStyleChange,
                 userApiKeys = userApiKeys,
                 onOpenApiKeySettings = openApiKeySettings,
                 onTripOpened = openTrip,
@@ -165,6 +170,7 @@ fun MemoTraceApp(
                 onCancelImport = { model.cancelImport(id) },
                 onlineMapEnabled = onlineMapEnabled,
                 mapProvider = mapProvider,
+                mapTileStyle = mapTileStyle,
                 userApiKeys = userApiKeys,
                 onOpenSettings = openSettings,
                 onAddPhotos = { addPhotos(id) },
@@ -217,6 +223,8 @@ fun MemoTraceApp(
                 onlineMapEnabled = onlineMapEnabled,
                 mapProvider = mapProvider,
                 onMapProviderChange = onMapProviderChange,
+                mapTileStyle = mapTileStyle,
+                onMapTileStyleChange = onMapTileStyleChange,
                 userApiKeys = userApiKeys,
                 onOpenApiKeySettings = openApiKeySettings,
                 onOnlineMapEnabledChange = onOnlineMapEnabledChange,

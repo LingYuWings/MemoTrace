@@ -93,6 +93,7 @@ internal fun TrailMapScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     mapProvider: MapProvider = MapProvider.Amap,
+    tileStyle: MapTileStyle = MapTileStyle.Auto,
     focusGroupKey: String? = null,
     onFocusConsumed: () -> Unit = {},
     onOpenGroup: ((PhotoPlaceGroup) -> Unit)? = null,
@@ -121,7 +122,11 @@ internal fun TrailMapScreen(
     var reducedMotion by remember { mutableStateOf(!ValueAnimator.areAnimatorsEnabled()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { reducedMotion = !ValueAnimator.areAnimatorsEnabled() }
     var markerPhotos by remember { mutableStateOf(emptyList<Long>()) }
+    val settings = remember(context) { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
     var dismissedNotice by rememberSaveable { mutableIntStateOf(0) }
+    var dismissedFreeNoticeProvider by remember {
+        mutableStateOf(settings.getString("dismissed_free_map_notice", null))
+    }
     var mapState by remember(mapProvider, onlineMapEnabled, apiKey, online) { mutableStateOf(MapLoadState.Loading) }
     var mapAttempt by remember { mutableIntStateOf(0) }
     var cameraCommand by remember { mutableStateOf<MapCameraCommand?>(null) }
@@ -249,12 +254,29 @@ internal fun TrailMapScreen(
                     !AMAP_SDK_INCLUDED -> R.string.osm_banner_esri
                     else -> R.string.osm_banner_no_key
                 }
-                if (bannerText != null && dismissedNotice != bannerText) {
+                val freeNoticeProvider = when (bannerText) {
+                    R.string.osm_banner_esri -> FreeMapTileSource.Esri.name
+                    R.string.osm_banner_osm -> FreeMapTileSource.OpenStreetMap.name
+                    else -> null
+                }
+                val isDismissed = if (freeNoticeProvider != null) {
+                    dismissedFreeNoticeProvider == freeNoticeProvider
+                } else {
+                    dismissedNotice == bannerText
+                }
+                if (bannerText != null && !isDismissed) {
                     MapNoticeStrip(
                         message = bannerText,
                         action = R.string.amap_open_settings,
                         onAction = onOpenSettings,
-                        onDismiss = { dismissedNotice = bannerText },
+                        onDismiss = {
+                            if (freeNoticeProvider != null) {
+                                dismissedFreeNoticeProvider = freeNoticeProvider
+                                settings.edit().putString("dismissed_free_map_notice", freeNoticeProvider).apply()
+                            } else {
+                                dismissedNotice = bannerText
+                            }
+                        },
                     )
                 }
             }
@@ -299,6 +321,7 @@ internal fun TrailMapScreen(
                         schedule = playbackSchedule,
                         onlineTilesEnabled = onlineMapEnabled && online && !requestAmap,
                         tileSource = mapProvider.effectiveFreeTileSource(),
+                        tileStyle = tileStyle,
                         googleTileSession = activeGoogleSession,
                         playbackFrame = playbackFrame,
                         cameraCommand = cameraCommand,
